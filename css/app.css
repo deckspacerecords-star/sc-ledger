@@ -140,3 +140,13 @@ a.row:active, button.row:active { background: var(--panel-2); }
   body { font-size: 15.5px; }
   .thumb { width: 84px; height: 54px; }
 }
+
+.src { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.src-h { margin-top: 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--gold); }
+.meta.wrap, .row .meta.wrap { white-space: normal; }
+.src .swap { display: inline-block; margin-top: 8px; color: var(--accent); font-size: 12px; font-weight: 600; }
+.list h2 { margin: 14px 0 2px; }
+.list h2:first-child { margin-top: 4px; }
+.src .leg { display: block; margin-top: 4px; }
+.src .leg > span:first-child { display: block; white-space: normal; }
+.src .leg > span:last-child { display: block; font-size: 12px; }

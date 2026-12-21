@@ -1,5 +1,5 @@
-import { vehicleData, itemData } from './api.js';
-import { esc, num, price, compact, age, debounce, store, chips, empty } from './util.js';
+import { vehicleData, itemData, hiddenSites } from './api.js';
+import { esc, num, price, compact, age, debounce, store, chips, empty, SYSTEMS } from './util.js';
 
 const img = (src, cls) => (src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="${cls}"></div>`);
 const PAGE = 80;
@@ -87,6 +87,52 @@ export async function shipDetail(view, id) {
 
 // ---------- Items ----------
 
+const itemsNav = (on) => `<div class="chips">${[['Shop prices', '#/items'], ['Hidden loot sites', '#/items/loot']]
+  .map(([t, h]) => `<a class="chip${t === on ? ' on' : ''}" href="${h}">${t}</a>`).join('')}</div>`;
+
+/** Places that stay off the starmap until a mission or a close fly-by reveals them. */
+export async function lootSites(view) {
+  const { sites, kinds, total } = await hiddenSites();
+  const st = store.get('loot', { q: '', sys: 'All', kind: 'All types' });
+  if (!['All types', ...kinds].includes(st.kind)) st.kind = 'All types';
+  view.innerHTML = `
+    <h1>Hidden loot sites</h1>
+    <p class="sub">${num(total)} places the starmap hides until a mission marks them or you find them yourself: abandoned facilities, derelict outposts, shuttered stations and contested zones.</p>
+    ${itemsNav('Hidden loot sites')}
+    <div class="controls">
+      <input type="search" id="q" placeholder="Search by site, planet or moon" value="${esc(st.q)}" autocomplete="off">
+      <select id="kind" aria-label="Type">${['All types', ...kinds].map((k) => `<option${k === st.kind ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>
+    </div>
+    <div id="sys"></div>
+    <div class="list" id="list"></div>
+    <p class="note">Locations come from the game's own map data. It records where these sites are, not which crates spawn there, so treat each as a place to search for weapons, armor and components rather than a guaranteed drop.</p>`;
+  const draw = () => {
+    view.querySelector('#sys').innerHTML = chips(SYSTEMS, st.sys, 'data-sys');
+    view.querySelectorAll('[data-sys]').forEach((b) => b.addEventListener('click', () => { st.sys = b.dataset.sys; draw(); }));
+    const q = st.q.trim().toLowerCase();
+    const rows = sites.filter((s) => (st.sys === 'All' || s.sys === st.sys) && (st.kind === 'All types' || s.kind === st.kind)
+      && (!q || s.name.toLowerCase().includes(q) || s.parent.toLowerCase().includes(q)));
+    let last = '';
+    view.querySelector('#list').innerHTML = rows.length ? rows.map((s) => {
+      const head = [s.sys, s.parent !== s.sys ? s.parent : ''].filter(Boolean).join(' · ');
+      const h = head !== last ? `<h2>${esc(head)}</h2>` : '';
+      last = head;
+      return `${h}<div class="row static">
+        <div class="main">
+          <div class="title">${esc(s.name)}${s.count > 1 ? ` <span class="tag">×${s.count}</span>` : ''}</div>
+          <div class="meta">${esc([s.kind, s.designation].filter(Boolean).join(' · '))}</div>
+          ${s.desc ? `<div class="meta wrap">${esc(s.desc)}</div>` : ''}
+        </div>
+        ${s.missions ? `<div class="side"><div class="big">${num(s.missions)}</div><div class="small">missions</div></div>` : ''}
+      </div>`;
+    }).join('') : empty('No hidden sites match.');
+    store.set('loot', st);
+  };
+  view.querySelector('#q').addEventListener('input', debounce((e) => { st.q = e.target.value; draw(); }));
+  view.querySelector('#kind').addEventListener('change', (e) => { st.kind = e.target.value; draw(); });
+  draw();
+}
+
 export async function itemList(view) {
   const { items, sections } = await itemData();
   const st = store.get('items', { q: '', section: 'All sections', category: 'All categories', sort: 'name' });
@@ -95,6 +141,7 @@ export async function itemList(view) {
   view.innerHTML = `
     <h1>Items</h1>
     <p class="sub">${num(items.length)} items with shop prices: ship components, weapons, armor, clothing and more.</p>
+    ${itemsNav('Shop prices')}
     <div class="controls">
       <input type="search" id="q" placeholder="Search items" value="${esc(st.q)}" autocomplete="off">
       <select id="section" aria-label="Section">${['All sections', ...sections].map((s) => `<option${s === st.section ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>

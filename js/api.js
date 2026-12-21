@@ -201,7 +201,7 @@ export function wikiVehicle(v) {
 function statsOf(it) {
   const s = {};
   const w = it.vehicle_weapon;
-  if (w?.damage) { s.dps = w.damage.burst || 0; s.alpha = w.damage.alpha_total || 0; s.sub = w.type || ''; }
+  if (w?.damage) { s.dps = w.damage.burst || 0; s.sustained = w.damage.sustained_60s || 0; s.alpha = w.damage.alpha_total || 0; s.sub = w.type || ''; }
   if (it.shield) { s.shieldHp = it.shield.max_health || 0; s.regen = it.shield.regen_rate || 0; }
   if (it.power_plant) s.power = it.power_plant.power_segment_generation || 0;
   if (it.cooler) s.cooling = it.cooler.coolant_segment_generation || 0;
@@ -216,6 +216,7 @@ function toCandidate(it) {
   return {
     uuid: it.uuid, name: it.name, size: it.size, grade: it.grade || '', cls: it.class || '', maker: it.manufacturer?.name || '',
     stats: statsOf(it), price: shops[0]?.price || 0, terminal: shops[0]?.terminal || '', loc: shops[0]?.loc || '', shops,
+    blueprint: it.blueprint?.[0]?.uuid || '', req: it.required_tags || [],
   };
 }
 
@@ -231,5 +232,78 @@ export function wikiItems(type, sizes) {
       if (page >= (body.meta?.last_page || 1)) break;
     }
     return all.map(toCandidate);
+  });
+}
+
+/**
+ * How to get a component that no shop sells: the crafting blueprint and the
+ * missions that award it, plus the ships that carry the part as stock.
+ */
+export function wikiSources(uuid, blueprintUuid) {
+  return cached('wikiSources:' + uuid, async () => {
+    const out = { craft: null, ships: [] };
+    const jobs = [
+      getJson(WIKI + 'items/' + encodeURIComponent(uuid) + '?include=vehicles').then((b) => {
+        out.ships = [...new Set((b.data?.vehicles || []).map((v) => v.name).filter(Boolean))].sort();
+      }).catch(() => {}),
+    ];
+    if (blueprintUuid) {
+      jobs.push(getJson(WIKI + 'blueprints/' + encodeURIComponent(blueprintUuid)).then(async (b) => {
+        const d = b.data || {};
+        const groups = (d.unlocking_missions_grouped || []).map((g) => ({
+          label: g.label || '', chance: g.chance,
+          missions: (g.missions || []).map((m) => ({ title: m.title, id: String(m.web_url || '').split('/').pop(), giver: '', systems: [], legal: '' })),
+        }));
+        // Look up who gives each mission and where (a handful of small requests).
+        const all = groups.flatMap((g) => g.missions).slice(0, 12);
+        await Promise.all(all.map((m) => getJson(WIKI + 'missions/' + encodeURIComponent(m.id)).then((r) => {
+          m.giver = r.data?.mission_giver || r.data?.faction?.name || '';
+          m.systems = r.data?.star_systems || [];
+          m.legal = r.data?.legality_label || '';
+        }).catch(() => {})));
+        out.craft = {
+          time: d.craft_time_label || '', byDefault: !!d.is_available_by_default, groups,
+          ingredients: (d.ingredients || []).map((i) => ({ name: i.name, qty: i.quantity_scu != null ? `${Math.round(i.quantity_scu * 100) / 100} SCU` : i.quantity != null ? `×${i.quantity}` : '' })),
+        };
+      }).catch(() => {}));
+    }
+    await Promise.all(jobs);
+    return out;
+  });
+}
+
+const LOOT_KINDS = [
+  [/^Onyx Facility/i, 'ASD research facility'],
+  [/^QV (Logistics|Breaker|Extraction) Station/i, 'Shuttered QV station'],
+  [/^Derelict Outpost/i, 'Derelict outpost'],
+  [/Contested Zone/i, 'Contested zone'],
+  [/Lazarus Complex/i, 'Lazarus complex'],
+  [/Mission Location/i, 'Mission site'],
+];
+const NOT_LOOT = /clinic|c l i n i c|hospital|medical|medstation|care center|orison general|jump point|placeholder|uninitialized|hangar|convention|exhibition|defensecon|vision center|admin center|area18 central|brushwood|hartmoore|^p\d/i;
+
+/** Map locations flagged hidden on the starmap that are explorable sites, not clinics or asteroids. */
+export function hiddenSites() {
+  return cached('hiddenSites', async () => {
+    const first = await getJson(WIKI + 'locations?limit=200&page=1');
+    const pages = Math.min(first.meta?.last_page || 1, 20);
+    const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => getJson(WIKI + 'locations?limit=200&page=' + (i + 2))));
+    const all = [first, ...rest].flatMap((b) => b.data || []);
+    const groups = new Map();
+    for (const l of all) {
+      const type = l.type?.name || '';
+      if (!l.hide_in_starmap || /^Asteroid|SolarSystem|JumpPoint|Star$/.test(type) || !l.name || NOT_LOOT.test(l.name)) continue;
+      const kind = LOOT_KINDS.find(([re]) => re.test(l.name))?.[1];
+      if (!kind) continue; // hidden hospitals, arenas and event halls aren't loot sites
+      const sys = String(l.system || '').replace(/ System$/, '');
+      const parent = l.parent?.name && !/PLACEHOLDER|UNINITIALIZED/.test(l.parent.name) ? l.parent.name : '';
+      const desc = /PLACEHOLDER|UNINITIALIZED/.test(l.description || '') ? '' : (l.description || '').split('\n')[0];
+      const key = [l.name, parent, sys].join('|');
+      const g = groups.get(key);
+      if (g) { g.count++; g.missions = Math.max(g.missions, l.mission_count || 0); }
+      else groups.set(key, { name: l.name, kind, sys, parent, designation: l.designation || '', desc, missions: l.mission_count || 0, count: 1 });
+    }
+    const sites = [...groups.values()].sort((a, b) => a.sys.localeCompare(b.sys) || a.parent.localeCompare(b.parent) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    return { sites, kinds: [...new Set(sites.map((s) => s.kind))].sort(), total: sites.reduce((n, s) => n + s.count, 0) };
   });
 }

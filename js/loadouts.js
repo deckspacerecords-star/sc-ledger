@@ -1,4 +1,4 @@
-import { vehicleData, wikiVehicle, wikiItems } from './api.js';
+import { vehicleData, wikiVehicle, wikiItems, wikiSources } from './api.js';
 import { esc, num, price, compact, debounce, store, loading, empty } from './util.js';
 
 // Component types shown in the builder, in display order.
@@ -13,25 +13,26 @@ const pretty = (name) => {
 };
 
 /** Walk the ship's port tree and pull out the component slots worth showing. */
-function slotsOf(ports) {
+function slotsOf(ports, shipTags) {
   const out = [];
-  (function walk(list, path, top) {
+  (function walk(list, path, top, tags) {
     for (const p of list || []) {
       const id = path + '/' + p.name;
       const e = p.equipped_item;
+      const here = [...tags, ...(p.port_tags || [])];
       if (e && TYPES[e.type] && e.name && !e.name.includes('PLACEHOLDER')) {
         const size = e.size || p.sizes?.max || 1;
         let min = Math.max(1, p.sizes?.min ?? size), max = Math.max(min, p.sizes?.max ?? size);
         if (max - min > 2) min = max = size;
         const sizes = []; for (let s = min; s <= max; s++) sizes.push(s);
         out.push({
-          id, parent: path, label: pretty(top ?? p.name), type: e.type, sizes, editable: !!p.editable, count: 1,
+          id, parent: path, label: pretty(top ?? p.name), type: e.type, sizes, tags: here, editable: !!p.editable, count: 1,
           stock: { uuid: e.uuid, name: e.name, size, grade: e.grade || '', cls: e.class || '', maker: e.manufacturer?.name || '' },
         });
       }
-      walk(p.ports, id, top ?? p.name);
+      walk(p.ports, id, top ?? p.name, here);
     }
-  })(ports, '', null);
+  })(ports, '', null, shipTags || []);
   // A rack of identical missiles becomes one slot with a count.
   const merged = [], seen = new Map();
   for (const s of out) {
@@ -45,7 +46,7 @@ function slotsOf(ports) {
 
 function statText(type, s) {
   if (!s) return '';
-  if (type === 'WeaponGun' && s.dps) return `${num(s.dps)} DPS · ${num(s.alpha)} alpha`;
+  if (type === 'WeaponGun' && s.dps) return `${num(s.dps)} DPS · ${num(s.sustained || 0)} sustained · ${num(s.alpha)} alpha`;
   if (type === 'Shield' && s.shieldHp) return `${num(s.shieldHp)} HP · ${num(s.regen)}/s regen`;
   if (type === 'PowerPlant' && s.power) return `${num(s.power)} power`;
   if (type === 'Cooler' && s.cooling) return `${num(s.cooling)} cooling`;
@@ -53,10 +54,32 @@ function statText(type, s) {
   if (type === 'Missile' && s.missileDmg) return `${num(s.missileDmg)} dmg${s.sub ? ' · ' + s.sub : ''}`;
   return '';
 }
-const sortStat = (type, s) => s?.dps || s?.shieldHp || s?.power || s?.cooling || s?.qdSpeed || s?.missileDmg || 0;
+const sortStat = (type, s) => s?.sustained || s?.dps || s?.shieldHp || s?.power || s?.cooling || s?.qdSpeed || s?.missileDmg || 0;
 const spec = (c) => [`S${c.size}`, c.grade && c.cls ? `Grade ${c.grade}` : '', c.cls, c.stats?.sub, c.maker].filter(Boolean).join(' · ');
 
 const saved = () => store.get('loadouts', []);
+const snap = (c) => ({ uuid: c.uuid, name: c.name, size: c.size, grade: c.grade, cls: c.cls, maker: c.maker, stats: c.stats, price: c.price, terminal: c.terminal, loc: c.loc, blueprint: c.blueprint || '' });
+
+/** "How to get it" for a part no shop sells: blueprint missions, crafting inputs, ships that carry it. */
+function sourcesHtml(src) {
+  const parts = [];
+  if (src.craft) {
+    const c = src.craft;
+    parts.push(`<div class="src-h">Craft it${c.time ? ` · ${esc(c.time)}` : ''}</div>`
+      + (c.ingredients.length ? `<div class="meta wrap">Needs ${c.ingredients.map((i) => `${esc(i.name)} ${esc(i.qty)}`).join(', ')}</div>` : ''));
+    if (c.byDefault) parts.push('<div class="meta wrap">Blueprint is known by default.</div>');
+    for (const g of c.groups) {
+      if (!g.missions.length) continue;
+      parts.push(`<div class="src-h">Blueprint from missions${g.label ? ` · ${esc(g.label.toLowerCase())}` : ''}${g.chance != null && g.chance < 1 ? ` (${Math.round(g.chance * 100)}%)` : ''}</div>`
+        + `<div class="legs">${g.missions.map((m) => `<div class="leg"><span>${esc(m.title)}</span><span class="muted">${esc([m.giver, m.systems.join('/'), m.legal === 'Illegal' ? 'illegal' : ''].filter(Boolean).join(' · '))}</span></div>`).join('')}</div>`);
+    }
+    if (!c.byDefault && !c.groups.some((g) => g.missions.length)) parts.push('<div class="meta wrap">No mission is recorded as awarding this blueprint.</div>');
+  }
+  if (src.ships.length) parts.push(`<div class="src-h">Comes fitted on</div><div class="meta wrap">${src.ships.map(esc).join(', ')}</div>`);
+  if (!parts.length) parts.push('<div class="meta wrap">No shop, blueprint, mission or stock ship is recorded for this part. It is most likely loot or an event or pledge reward.</div>');
+  parts.push('<a class="swap" href="#/items/loot">Hidden loot sites ›</a>');
+  return parts.join('');
+}
 
 // ---------- Loadouts home: saved builds + ship picker ----------
 
@@ -107,7 +130,10 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
     view.querySelector('.loading').outerHTML = `<div class="error">${esc(e.message)}</div>`;
     return;
   }
-  const slots = slotsOf(ship.ports);
+  const slots = slotsOf(ship.ports, ship.port_tags);
+  // Ship-specific parts carry required tags; they only fit mounts that offer every one of them.
+  const fits = (s, c) => c.name === s.stock.name || (c.req || []).every((t) => s.tags.includes(t));
+  const poolFor = (s) => (pools.get(poolKey(s)) || []).filter((c) => fits(s, c));
   const existing = savedId ? saved().find((l) => l.id === savedId) : null;
   const st = { id: existing?.id || null, name: existing?.name || '', swaps: { ...(existing?.swaps || {}) } };
   const pools = new Map(); // "type|sizes" -> candidates once loaded
@@ -135,6 +161,23 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
       if (st.swaps[s.id]) { if (c.price) t.cost += c.price * s.count; else t.unpriced += s.count; }
     }
     return t;
+  };
+
+  const maxSpec = (shopsOnly) => {
+    for (const s of slots) {
+      const pool = poolFor(s);
+      // Skip fixed slots and bespoke parts that the compatible list doesn't include.
+      if (!s.editable || !pool.some((c) => c.name === s.stock.name)) continue;
+      let best = null, bv = 0;
+      for (const c of pool) {
+        const val = sortStat(s.type, c.stats);
+        if (!val || (shopsOnly && !c.price && c.name !== s.stock.name)) continue; // the stock part is already yours
+        if (!best || val > bv || (val === bv && (c.price || Infinity) < (best.price || Infinity))) { best = c; bv = val; }
+      }
+      if (!best) continue;
+      if (best.name === s.stock.name) delete st.swaps[s.id]; else st.swaps[s.id] = snap(best);
+    }
+    draw();
   };
 
   const draw = () => {
@@ -165,6 +208,8 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
         <button class="btn" id="save">${st.id ? 'Update' : 'Save'}</button>
       </div>
       <div class="btn-row" style="margin-top:0">
+        <button class="btn" id="max" ${pending ? 'disabled' : ''}>${pending ? 'Loading parts…' : 'Max spec'}</button>
+        <button class="btn ghost" id="maxshop" ${pending ? 'disabled' : ''}>Max spec, shops only</button>
         ${changed.length ? '<button class="btn ghost" id="reset">Reset to stock</button>' : ''}
         ${st.id ? '<button class="btn danger" id="delete">Delete</button>' : ''}
       </div>
@@ -182,8 +227,12 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
       ${changed.length ? `<h2>Shopping list</h2><div class="list">${[...byShop.entries()].map(([k, list]) => `
         <div class="row route">
           <div class="head"><span class="title">${k ? esc(list[0].c.terminal) : 'Not sold in shops'}</span><span class="gold"><b>${k ? price(list.reduce((n, x) => n + x.c.price * x.s.count, 0)) : ''}</b></span></div>
-          ${k ? `<div class="meta">${esc(list[0].c.loc)}</div>` : '<div class="meta">Loot, mission reward or pledge-store only</div>'}
-          <div class="legs">${list.map(({ s, c }) => `<div class="leg"><span>${s.count > 1 ? s.count + '× ' : ''}${esc(c.name)}</span><span>${c.price ? price(c.price * s.count) : '—'}</span></div>`).join('')}</div>
+          ${k ? `<div class="meta">${esc(list[0].c.loc)}</div>
+          <div class="legs">${list.map(({ s, c }) => `<div class="leg"><span>${s.count > 1 ? s.count + '× ' : ''}${esc(c.name)}</span><span>${price(c.price * s.count)}</span></div>`).join('')}</div>`
+          : [...new Map(list.map((x) => [x.c.uuid, x])).values()].map(({ c }) => {
+            const n = list.filter((x) => x.c.uuid === c.uuid).reduce((a, x) => a + x.s.count, 0);
+            return `<div class="src"><div class="title">${n > 1 ? n + '× ' : ''}${esc(c.name)}</div><div data-src="${esc(c.uuid)}" data-bp="${esc(c.blueprint || '')}"><div class="meta">Finding where to get it…</div></div></div>`;
+          }).join('')}
         </div>`).join('')}</div>` : ''}
       <p class="note">Fit is matched by component type and size. A few ships have bespoke mounts that only take their own parts.</p>`;
 
@@ -199,6 +248,12 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
       history.replaceState(null, '', `#/loadouts/${v.id}/${st.id}`);
       draw();
       const b = view.querySelector('#save'); b.textContent = 'Saved ✓'; setTimeout(() => { if (b.isConnected) b.textContent = 'Update'; }, 1400);
+    });
+    view.querySelector('#max').addEventListener('click', () => maxSpec(false));
+    view.querySelector('#maxshop').addEventListener('click', () => maxSpec(true));
+    view.querySelectorAll('[data-src]').forEach((el) => {
+      wikiSources(el.dataset.src, el.dataset.bp).then((src) => { if (el.isConnected) el.innerHTML = sourcesHtml(src); },
+        () => { if (el.isConnected) el.innerHTML = '<div class="meta">Could not load sources.</div>'; });
     });
     view.querySelector('#reset')?.addEventListener('click', () => { st.swaps = {}; draw(); });
     view.querySelector('#delete')?.addEventListener('click', () => {
@@ -220,7 +275,7 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
       const cur = current(slot);
       // Variants share a name; keep the one that is actually sold.
       const uniq = new Map();
-      for (const c of pool || []) { const o = uniq.get(c.name); if (!o || (!o.price && c.price)) uniq.set(c.name, c); }
+      for (const c of pool || []) { const o = uniq.get(c.name); if (!o || (o.req?.length && !c.req?.length) || (!o.price && c.price && !c.req?.length)) uniq.set(c.name, c); }
       const rows = [...uniq.values()].sort((a, b) => (sort === 'stat'
         ? sortStat(slot.type, b.stats) - sortStat(slot.type, a.stats)
         : (a.price || Infinity) - (b.price || Infinity)) || a.name.localeCompare(b.name));
@@ -237,7 +292,7 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
               <div class="meta">${esc(spec(c))}</div>
               <div class="meta">${esc(statText(slot.type, c.stats))}</div>
             </div>
-            <div class="side"><div class="big">${c.price ? price(c.price) : '<span class="muted">—</span>'}</div><div class="small">${esc(c.price ? c.terminal : 'not in shops')}</div></div>
+            <div class="side"><div class="big">${c.price ? price(c.price) : '<span class="muted">—</span>'}</div><div class="small">${esc(c.price ? c.terminal : c.blueprint ? 'craft · missions' : 'loot / reward')}</div></div>
           </button>`).join('') : empty('No compatible parts found.')}</div>
       </div>`;
       wrap.querySelector('#psort').value = sort;
@@ -247,14 +302,14 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
       wrap.querySelectorAll('[data-uuid]').forEach((b) => b.addEventListener('click', () => {
         const c = rows.find((r) => r.uuid === b.dataset.uuid);
         if (c.name === slot.stock.name) delete st.swaps[slot.id];
-        else st.swaps[slot.id] = { uuid: c.uuid, name: c.name, size: c.size, grade: c.grade, cls: c.cls, maker: c.maker, stats: c.stats, price: c.price, terminal: c.terminal, loc: c.loc };
+        else st.swaps[slot.id] = snap(c);
         close(); draw();
       }));
     };
     wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
     document.body.appendChild(wrap);
-    render(pools.get(poolKey(slot)));
-    if (!pools.has(poolKey(slot))) wikiItems(slot.type, slot.sizes).then((p) => { if (wrap.isConnected) render(p); }, (e) => { if (wrap.isConnected) render(null, e.message); });
+    render(pools.has(poolKey(slot)) ? poolFor(slot) : undefined);
+    if (!pools.has(poolKey(slot))) wikiItems(slot.type, slot.sizes).then((p) => { if (wrap.isConnected) render(p.filter((c) => fits(slot, c))); }, (e) => { if (wrap.isConnected) render(null, e.message); });
   };
 
   draw();

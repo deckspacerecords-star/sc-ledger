@@ -2,7 +2,7 @@ import { clearCache, gameVersion } from './api.js';
 import * as api from './api.js';
 import { esc, loading } from './util.js';
 import { tradeList, tradeDetail, routes } from './trade.js';
-import { shipList, shipDetail, itemList, itemDetail } from './catalog.js';
+import { shipList, shipDetail, itemList, itemDetail, lootSites } from './catalog.js';
 import { loadoutHome, loadoutBuilder } from './loadouts.js';
 import { mining } from './mining.js';
 
@@ -17,7 +17,7 @@ const ROUTES = {
   routes: (v) => routes(v),
   mining: (v, id, sub) => mining(v, id, sub),
   ships: (v, id) => (id ? shipDetail(v, id) : shipList(v)),
-  items: (v, id) => (id ? itemDetail(v, id) : itemList(v)),
+  items: (v, id) => (id === 'loot' ? lootSites(v) : id ? itemDetail(v, id) : itemList(v)),
   loadouts: (v, id, sub) => (id ? loadoutBuilder(v, id, sub) : loadoutHome(v)),
 };
 
@@ -34,7 +34,7 @@ async function render() {
   document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (ROUTES[tab] ? tab : 'trade')));
   const mine = ++token;
   delete view.dataset.builder;
-  view.innerHTML = loading(tab === 'items' ? 'Loading item prices (large download)…' : undefined);
+  view.innerHTML = loading(tab === 'items' ? (id === 'loot' ? 'Loading map locations…' : 'Loading item prices (large download)…') : undefined);
   scrollTo(0, 0);
   // Views render into a detached node so a slow load can't overwrite a newer page.
   const stage = document.createElement('main');

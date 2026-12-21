@@ -1,0 +1,63 @@
+import { clearCache, gameVersion } from './api.js';
+import * as api from './api.js';
+import { esc, loading } from './util.js';
+import { tradeList, tradeDetail, routes } from './trade.js';
+import { shipList, shipDetail, itemList, itemDetail } from './catalog.js';
+import { loadoutHome, loadoutBuilder } from './loadouts.js';
+
+const view = document.getElementById('view');
+const statusText = document.getElementById('status-text');
+const refreshBtn = document.getElementById('refresh');
+let version = '';
+let token = 0;
+
+const ROUTES = {
+  trade: (v, id) => (id ? tradeDetail(v, id) : tradeList(v)),
+  routes: (v) => routes(v),
+  ships: (v, id) => (id ? shipDetail(v, id) : shipList(v)),
+  items: (v, id) => (id ? itemDetail(v, id) : itemList(v)),
+  loadouts: (v, id, sub) => (id ? loadoutBuilder(v, id, sub) : loadoutHome(v)),
+};
+
+function showStatus() {
+  const t = api.lastFetch;
+  const mins = t ? Math.round((Date.now() - t) / 60000) : null;
+  const when = mins == null ? '' : mins < 1 ? 'updated just now' : `updated ${mins}m ago`;
+  statusText.textContent = [version && 'Live ' + version, when].filter(Boolean).join(' · ') || 'Loading…';
+}
+
+async function render() {
+  const [, tab = 'trade', id, sub] = location.hash.split('/').map(decodeURIComponent);
+  const handler = ROUTES[tab] || ROUTES.trade;
+  document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (ROUTES[tab] ? tab : 'trade')));
+  const mine = ++token;
+  delete view.dataset.builder;
+  view.innerHTML = loading(tab === 'items' ? 'Loading item prices (large download)…' : undefined);
+  scrollTo(0, 0);
+  // Views render into a detached node so a slow load can't overwrite a newer page.
+  const stage = document.createElement('main');
+  try {
+    await handler(stage, id, sub);
+    if (mine !== token) return;
+    view.replaceChildren();
+    await handler(view, id, sub); // data is cached now; bind the real node
+  } catch (e) {
+    if (mine !== token) return;
+    view.innerHTML = `<div class="error">${esc(e.message || 'Something went wrong.')}<div class="btn-row" style="justify-content:center"><button class="btn ghost" id="retry">Try again</button></div></div>`;
+    view.querySelector('#retry').addEventListener('click', render);
+  }
+  showStatus();
+}
+
+refreshBtn.addEventListener('click', async () => {
+  refreshBtn.classList.add('spin');
+  clearCache();
+  await render();
+  refreshBtn.classList.remove('spin');
+});
+
+addEventListener('hashchange', render);
+setInterval(showStatus, 30000);
+gameVersion().then((v) => { version = v; showStatus(); });
+if (!location.hash) history.replaceState(null, '', '#/trade');
+render();

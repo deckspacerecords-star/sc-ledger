@@ -1,0 +1,151 @@
+import { vehicleData, itemData } from './api.js';
+import { esc, num, price, compact, age, debounce, store, chips, empty } from './util.js';
+
+const img = (src, cls) => (src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="${cls}"></div>`);
+const PAGE = 80;
+
+// ---------- Ships ----------
+
+export async function shipList(view) {
+  const { vehicles } = await vehicleData();
+  const st = store.get('ships', { q: '', show: 'All', sort: 'name' });
+  let shown = PAGE;
+  const forSale = vehicles.filter((v) => v.minBuy).length;
+
+  view.innerHTML = `
+    <h1>Ships & vehicles</h1>
+    <p class="sub">${vehicles.length} ships and vehicles · ${forSale} sold in-game for aUEC right now.</p>
+    <div class="controls">
+      <input type="search" id="q" placeholder="Search ships or manufacturers" value="${esc(st.q)}" autocomplete="off">
+      <select id="sort" aria-label="Sort"><option value="name">Sort: name</option><option value="cheap">Sort: price, low first</option><option value="dear">Sort: price, high first</option><option value="scu">Sort: cargo</option></select>
+    </div>
+    <div id="chips"></div>
+    <div class="list" id="list"></div>`;
+  view.querySelector('#sort').value = st.sort;
+
+  const draw = () => {
+    view.querySelector('#chips').innerHTML = chips(['All', 'For sale', 'Rentable', 'Ground'], st.show, 'data-show');
+    view.querySelectorAll('[data-show]').forEach((b) => b.addEventListener('click', () => { st.show = b.dataset.show; shown = PAGE; draw(); }));
+    const q = st.q.trim().toLowerCase();
+    let rows = vehicles.filter((v) => (!q || v.fullName.toLowerCase().includes(q) || v.maker.toLowerCase().includes(q))
+      && (st.show === 'All' || (st.show === 'For sale' && v.minBuy) || (st.show === 'Rentable' && v.minRent) || (st.show === 'Ground' && v.ground)));
+    const sorters = {
+      cheap: (a, b) => (a.minBuy || Infinity) - (b.minBuy || Infinity), dear: (a, b) => b.minBuy - a.minBuy, scu: (a, b) => b.scu - a.scu,
+    };
+    if (sorters[st.sort]) rows = [...rows].sort(sorters[st.sort]);
+    view.querySelector('#list').innerHTML = (rows.length ? rows.slice(0, shown).map((v) => `
+      <a class="row" href="#/ships/${v.id}">
+        ${img(v.photo, 'thumb')}
+        <div class="main">
+          <div class="title">${esc(v.name)} ${v.concept ? '<span class="tag">Concept</span>' : ''}</div>
+          <div class="meta">${esc(v.maker)}${v.scu ? ` · ${num(v.scu)} SCU` : ''}${v.crew ? ` · crew ${esc(v.crew)}` : ''}</div>
+        </div>
+        <div class="side">
+          <div class="big">${v.minBuy ? compact(v.minBuy) : '<span class="muted">—</span>'}</div>
+          <div class="small">${v.minBuy ? 'aUEC' : v.minRent ? 'rent ' + compact(v.minRent) : 'not sold'}</div>
+        </div>
+      </a>`).join('') : empty('No ships match.'))
+      + (rows.length > shown ? `<button class="btn ghost more" id="more">Show more (${rows.length - shown})</button>` : '');
+    view.querySelector('#more')?.addEventListener('click', () => { shown += PAGE; draw(); });
+    store.set('ships', st);
+  };
+  view.querySelector('#q').addEventListener('input', debounce((e) => { st.q = e.target.value; shown = PAGE; draw(); }));
+  view.querySelector('#sort').addEventListener('change', (e) => { st.sort = e.target.value; draw(); });
+  draw();
+}
+
+const shopRows = (rows, key, none) => (rows.length ? rows.map((r) => `
+  <div class="row static">
+    <div class="main"><div class="title">${esc(r.terminal_name)}</div><div class="meta">${esc(r.loc)}</div></div>
+    <div class="side"><div class="big">${price(r[key])}</div><div class="small">${age(r.date_modified)} ago</div></div>
+  </div>`).join('') : empty(none));
+
+export async function shipDetail(view, id) {
+  const { byId } = await vehicleData();
+  const v = byId.get(Number(id));
+  if (!v) { view.innerHTML = empty('Ship not found.'); return; }
+  const dims = [v.length, v.width, v.height].every((n) => n > 0) ? `${v.length} × ${v.width} × ${v.height} m` : '—';
+  view.innerHTML = `
+    <a class="back" href="#/ships">‹ Ships</a>
+    ${v.photo ? img(v.photo, 'hero') : ''}
+    <h1 style="margin-top:12px">${esc(v.fullName)}</h1>
+    <p class="sub">${esc(v.maker)}${v.concept ? ' · concept, not yet flyable' : ''}${v.ground ? ' · ground vehicle' : ''}</p>
+    <div class="stats">
+      <div class="stat"><div class="k">Buy from</div><div class="v gold">${v.minBuy ? compact(v.minBuy) : '—'}</div><div class="d">${v.minBuy ? 'aUEC in-game' : 'Not sold in-game'}</div></div>
+      <div class="stat"><div class="k">Rent from</div><div class="v">${v.minRent ? compact(v.minRent) : '—'}</div><div class="d">${v.minRent ? 'aUEC per day' : 'Not rentable'}</div></div>
+      <div class="stat"><div class="k">Cargo</div><div class="v">${num(v.scu)}</div><div class="d">SCU</div></div>
+      <div class="stat"><div class="k">Crew</div><div class="v">${esc(v.crew || '—')}</div><div class="d">${v.pad ? 'Pad ' + esc(v.pad) : ''}</div></div>
+      <div class="stat"><div class="k">Size</div><div class="v" style="font-size:15px">${dims}</div><div class="d">${v.mass ? compact(v.mass) + ' kg' : ''}</div></div>
+    </div>
+    <div class="btn-row">
+      ${v.concept || v.addon ? '' : `<a class="btn" href="#/loadouts/${v.id}">Build a loadout</a>`}
+      ${/^https:\/\/robertsspaceindustries\.com\//.test(v.store) ? `<a class="btn ghost" href="${esc(v.store)}" target="_blank" rel="noopener noreferrer">Pledge store page</a>` : ''}
+    </div>
+    <h2>Where to buy</h2><div class="list">${shopRows(v.buys, 'price_buy', 'No in-game shop sells this right now.')}</div>
+    <h2>Where to rent (per day)</h2><div class="list">${shopRows(v.rents, 'price_rent', 'No rental desk offers this right now.')}</div>`;
+}
+
+// ---------- Items ----------
+
+export async function itemList(view) {
+  const { items, sections } = await itemData();
+  const st = store.get('items', { q: '', section: 'All sections', category: 'All categories', sort: 'name' });
+  let shown = PAGE;
+
+  view.innerHTML = `
+    <h1>Items</h1>
+    <p class="sub">${num(items.length)} items with shop prices: ship components, weapons, armor, clothing and more.</p>
+    <div class="controls">
+      <input type="search" id="q" placeholder="Search items" value="${esc(st.q)}" autocomplete="off">
+      <select id="section" aria-label="Section">${['All sections', ...sections].map((s) => `<option${s === st.section ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>
+      <select id="category" aria-label="Category"></select>
+      <select id="sort" aria-label="Sort"><option value="name">Sort: name</option><option value="cheap">Sort: price, low first</option><option value="dear">Sort: price, high first</option></select>
+    </div>
+    <div class="list" id="list"></div>`;
+  view.querySelector('#sort').value = st.sort;
+
+  const draw = () => {
+    const inSection = items.filter((i) => st.section === 'All sections' || i.section === st.section);
+    const cats = ['All categories', ...[...new Set(inSection.map((i) => i.category))].sort()];
+    if (!cats.includes(st.category)) st.category = 'All categories';
+    const catSel = view.querySelector('#category');
+    catSel.innerHTML = cats.map((c) => `<option${c === st.category ? ' selected' : ''}>${esc(c)}</option>`).join('');
+    catSel.hidden = st.section === 'All sections';
+    const q = st.q.trim().toLowerCase();
+    let rows = inSection.filter((i) => (st.category === 'All categories' || i.category === st.category) && (!q || i.name.toLowerCase().includes(q)));
+    const sorters = { cheap: (a, b) => (a.minBuy || Infinity) - (b.minBuy || Infinity), dear: (a, b) => b.minBuy - a.minBuy };
+    if (sorters[st.sort]) rows = [...rows].sort(sorters[st.sort]);
+    view.querySelector('#list').innerHTML = (rows.length ? rows.slice(0, shown).map((i) => `
+      <a class="row" href="#/items/${i.id}">
+        <div class="main"><div class="title">${esc(i.name)}</div><div class="meta">${esc(i.section)} · ${esc(i.category)}</div></div>
+        <div class="side"><div class="big">${i.minBuy ? price(i.minBuy) : '<span class="muted">—</span>'}</div><div class="small">${i.rows.length} shop${i.rows.length === 1 ? '' : 's'}</div></div>
+      </a>`).join('') : empty('No items match.'))
+      + (rows.length > shown ? `<button class="btn ghost more" id="more">Show more (${num(rows.length - shown)})</button>` : '');
+    view.querySelector('#more')?.addEventListener('click', () => { shown += PAGE; draw(); });
+    store.set('items', st);
+  };
+  view.querySelector('#q').addEventListener('input', debounce((e) => { st.q = e.target.value; shown = PAGE; draw(); }));
+  view.querySelector('#section').addEventListener('change', (e) => { st.section = e.target.value; st.category = 'All categories'; shown = PAGE; draw(); });
+  view.querySelector('#category').addEventListener('change', (e) => { st.category = e.target.value; shown = PAGE; draw(); });
+  view.querySelector('#sort').addEventListener('change', (e) => { st.sort = e.target.value; draw(); });
+  draw();
+}
+
+export async function itemDetail(view, id) {
+  const { byId } = await itemData();
+  const it = byId.get(Number(id));
+  if (!it) { view.innerHTML = empty('Item not found.'); return; }
+  const buys = it.rows.filter((r) => r.price_buy > 0).sort((a, b) => a.price_buy - b.price_buy);
+  const sells = it.rows.filter((r) => r.price_sell > 0).sort((a, b) => b.price_sell - a.price_sell);
+  view.innerHTML = `
+    <a class="back" href="#/items">‹ Items</a>
+    <h1>${esc(it.name)}</h1>
+    <p class="sub">${esc(it.section)} · ${esc(it.category)}</p>
+    <div class="stats">
+      <div class="stat"><div class="k">Cheapest</div><div class="v gold">${price(it.minBuy)}</div><div class="d">${esc(buys[0]?.terminal_name || '')}</div></div>
+      <div class="stat"><div class="k">Most expensive</div><div class="v">${price(buys.at(-1)?.price_buy)}</div><div class="d">${esc(buys.at(-1)?.terminal_name || '')}</div></div>
+      <div class="stat"><div class="k">Shops</div><div class="v">${buys.length}</div><div class="d">stocking it</div></div>
+    </div>
+    <h2>Where to buy</h2><div class="list">${shopRows(buys, 'price_buy', 'No shop sells this right now.')}</div>
+    ${sells.length ? `<h2>Where to sell</h2><div class="list">${shopRows(sells, 'price_sell', '')}</div>` : ''}`;
+}

@@ -5,6 +5,7 @@ import { tradeList, tradeDetail, routes } from './trade.js';
 import { shipList, shipDetail, itemList, itemDetail, lootSites } from './catalog.js';
 import { loadoutHome, loadoutBuilder } from './loadouts.js';
 import { mining } from './mining.js';
+import { fpsBuilder } from './fps.js';
 
 const view = document.getElementById('view');
 const statusText = document.getElementById('status-text');
@@ -18,7 +19,7 @@ const ROUTES = {
   mining: (v, id, sub) => mining(v, id, sub),
   ships: (v, id) => (id ? shipDetail(v, id) : shipList(v)),
   items: (v, id) => (id === 'loot' ? lootSites(v) : id ? itemDetail(v, id) : itemList(v)),
-  loadouts: (v, id, sub) => (id ? loadoutBuilder(v, id, sub) : loadoutHome(v)),
+  loadouts: (v, id, sub) => (id === 'fps' ? fpsBuilder(v, sub) : id ? loadoutBuilder(v, id, sub) : loadoutHome(v)),
 };
 
 function showStatus() {

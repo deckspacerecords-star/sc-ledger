@@ -92,8 +92,9 @@ const itemsNav = (on) => `<div class="chips">${[['Shop prices', '#/items'], ['Hi
 
 /** Places that stay off the starmap until a mission or a close fly-by reveals them. */
 export async function lootSites(view) {
-  const { sites, kinds, total } = await hiddenSites();
-  const st = store.get('loot', { q: '', sys: 'All', kind: 'All types' });
+  const { sites, bodies, kinds, total } = await hiddenSites();
+  const st = { body: null, ...store.get('loot', { q: '', sys: 'All', kind: 'All types' }) };
+  st.body = null; // null = everywhere, '' = deep space, otherwise a planet or moon
   if (!['All types', ...kinds].includes(st.kind)) st.kind = 'All types';
   view.innerHTML = `
     <h1>Hidden loot sites</h1>
@@ -104,13 +105,40 @@ export async function lootSites(view) {
       <select id="kind" aria-label="Type">${['All types', ...kinds].map((k) => `<option${k === st.kind ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>
     </div>
     <div id="sys"></div>
+    <h2>System map</h2>
+    <div id="map"></div>
+    <div id="where"></div>
     <div class="list" id="list"></div>
+    <p class="note">The map shows which planet or moon each site is on. The game's data has no surface coordinates for them, so fly to the body, then scan or follow a mission marker to find the exact spot.</p>
     <p class="note">Locations come from the game's own map data. It records where these sites are, not which crates spawn there, so treat each as a place to search for weapons, armor and components rather than a guaranteed drop.</p>`;
   const draw = () => {
     view.querySelector('#sys').innerHTML = chips(SYSTEMS, st.sys, 'data-sys');
-    view.querySelectorAll('[data-sys]').forEach((b) => b.addEventListener('click', () => { st.sys = b.dataset.sys; draw(); }));
+    view.querySelectorAll('[data-sys]').forEach((b) => b.addEventListener('click', () => { st.sys = b.dataset.sys; st.body = null; draw(); }));
     const q = st.q.trim().toLowerCase();
-    const rows = sites.filter((s) => (st.sys === 'All' || s.sys === st.sys) && (st.kind === 'All types' || s.kind === st.kind)
+    const inKind = sites.filter((s) => st.kind === 'All types' || s.kind === st.kind);
+    const count = (sys, body) => inKind.filter((s) => s.sys === sys && s.body === body).reduce((n, s) => n + s.count, 0);
+    const node = (sys, body, label, cls, sub) => {
+      const n = count(sys, body);
+      return `<button class="body ${cls}${n ? '' : ' none'}${st.body === body && st.bodySys === sys ? ' on' : ''}" data-body="${esc(body)}" data-bsys="${esc(sys)}" ${n ? '' : 'disabled'}>
+        <span class="dot"></span><span class="bname">${esc(label)}</span>${sub ? `<span class="bsub">${esc(sub)}</span>` : ''}<span class="bcount">${n || '–'}</span></button>`;
+    };
+    view.querySelector('#map').innerHTML = SYSTEMS.slice(1).filter((sys) => st.sys === 'All' || st.sys === sys).map((sys) => {
+      // Only bodies that have a hidden site, or a moon that does.
+      const planets = bodies.filter((b) => b.sys === sys && !b.moon && (count(sys, b.name) || bodies.some((m) => m.moon && m.parent === b.name && count(sys, m.name))));
+      return `<div class="sysmap"><div class="sysname">${esc(sys)}</div><div class="orbit">
+        <div class="col">${node(sys, '', 'Deep space', 'star', 'stations, belts')}</div>
+        ${planets.map((p) => `<div class="col">${node(sys, p.name, p.name, 'planet', p.designation)}${bodies.filter((b) => b.moon && b.parent === p.name).map((m) => node(sys, m.name, m.name, 'moon', '')).join('')}</div>`).join('')}
+      </div></div>`;
+    }).join('');
+    view.querySelectorAll('[data-body]').forEach((b) => b.addEventListener('click', () => {
+      const same = st.body === b.dataset.body && st.bodySys === b.dataset.bsys;
+      st.body = same ? null : b.dataset.body; st.bodySys = same ? null : b.dataset.bsys;
+      draw();
+      if (!same) view.querySelector('#where').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }));
+    view.querySelector('#where').innerHTML = st.body != null ? `<div class="btn-row"><span class="tag blue" style="padding:6px 10px;font-size:13px">Showing ${esc(st.body || 'deep space')} · ${esc(st.bodySys)}</span><button class="btn ghost" id="allbodies" style="height:32px">Show all</button></div>` : '';
+    view.querySelector('#allbodies')?.addEventListener('click', () => { st.body = null; draw(); });
+    const rows = inKind.filter((s) => (st.sys === 'All' || s.sys === st.sys) && (st.body == null || (s.body === st.body && s.sys === st.bodySys))
       && (!q || s.name.toLowerCase().includes(q) || s.parent.toLowerCase().includes(q)));
     let last = '';
     view.querySelector('#list').innerHTML = rows.length ? rows.map((s) => {
@@ -126,7 +154,7 @@ export async function lootSites(view) {
         ${s.missions ? `<div class="side"><div class="big">${num(s.missions)}</div><div class="small">missions</div></div>` : ''}
       </div>`;
     }).join('') : empty('No hidden sites match.');
-    store.set('loot', st);
+    store.set('loot', { q: st.q, sys: st.sys, kind: st.kind });
   };
   view.querySelector('#q').addEventListener('input', debounce((e) => { st.q = e.target.value; draw(); }));
   view.querySelector('#kind').addEventListener('change', (e) => { st.kind = e.target.value; draw(); });

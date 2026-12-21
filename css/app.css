@@ -150,3 +150,22 @@ a.row:active, button.row:active { background: var(--panel-2); }
 .src .leg { display: block; margin-top: 4px; }
 .src .leg > span:first-child { display: block; white-space: normal; }
 .src .leg > span:last-child { display: block; font-size: 12px; }
+
+/* hidden sites system map */
+.sysmap { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 0 10px 12px; margin-bottom: 8px; }
+.sysname { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 8px; }
+.orbit { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 0 0; align-items: flex-start; }
+.orbit .col { display: flex; flex-direction: column; gap: 6px; flex: 1 1 150px; min-width: 0; max-width: 240px; }
+.body { display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: 8px; text-align: left; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); cursor: pointer; }
+.body .dot { grid-row: span 2; width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #7fd8f5, #1c5a78); }
+.body.star .dot { background: radial-gradient(circle at 40% 35%, #fff3c4, #ffb547 60%, #b86a00); box-shadow: 0 0 10px #ffb54766; }
+.body.moon { margin-left: 14px; padding: 6px 8px; }
+.body.moon .dot { width: 11px; height: 11px; background: radial-gradient(circle at 35% 30%, #cfd8e6, #5c6b85); grid-row: auto; }
+.body .bname { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.body .bsub { grid-column: 2; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.body .bcount { grid-column: 3; grid-row: 1 / span 2; font-weight: 700; color: var(--gold); font-variant-numeric: tabular-nums; }
+.body.moon .bcount { grid-row: auto; }
+.body.none { opacity: .45; cursor: default; }
+.body.none .bcount { color: var(--muted); }
+.body.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.sheet .chips, .sheet .controls { flex: none; }

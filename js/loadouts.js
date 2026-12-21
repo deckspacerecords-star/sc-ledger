@@ -61,7 +61,7 @@ const saved = () => store.get('loadouts', []);
 const snap = (c) => ({ uuid: c.uuid, name: c.name, size: c.size, grade: c.grade, cls: c.cls, maker: c.maker, stats: c.stats, price: c.price, terminal: c.terminal, loc: c.loc, blueprint: c.blueprint || '' });
 
 /** "How to get it" for a part no shop sells: blueprint missions, crafting inputs, ships that carry it. */
-function sourcesHtml(src) {
+export function sourcesHtml(src) {
   const parts = [];
   if (src.craft) {
     const c = src.craft;
@@ -90,6 +90,7 @@ export async function loadoutHome(view) {
   view.innerHTML = `
     <h1>Loadouts</h1>
     <p class="sub">Pick a ship to see its stock components, swap in anything that fits, and get a priced shopping list.</p>
+    <div class="chips"><a class="chip on" href="#/loadouts">Ships</a><a class="chip" href="#/loadouts/fps">FPS gear</a></div>
     <div id="saved"></div>
     <h2>Start from a ship</h2>
     <div class="controls"><input type="search" id="q" placeholder="Search ${ships.length} flyable ships" autocomplete="off"></div>

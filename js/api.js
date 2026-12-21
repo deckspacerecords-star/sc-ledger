@@ -290,20 +290,94 @@ export function hiddenSites() {
     const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => getJson(WIKI + 'locations?limit=200&page=' + (i + 2))));
     const all = [first, ...rest].flatMap((b) => b.data || []);
     const groups = new Map();
+    // Planets and moons, in orbital order, for the system map.
+    const ROMAN = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10 };
+    const sysOf = (l) => String(l.system || '').replace(/ System$/, '');
+    const bodies = all.filter((l) => /^(Planet|Moon)$/.test(l.type?.name || '') && l.name && !/PLACEHOLDER|UNINITIALIZED/.test(l.name)).map((l) => {
+      const m = /\s([IVX]+)([a-z]?)$/.exec(l.designation || '') || /(\d+)([a-z]?)$/.exec(l.designation || '');
+      const n = m ? (ROMAN[m[1]] || Number(m[1]) || 99) : 99;
+      return { name: l.name, sys: sysOf(l), moon: l.type.name === 'Moon', parent: l.parent?.name || '', designation: l.designation || '', order: n * 100 + (m?.[2] ? m[2].charCodeAt(0) - 96 : 0) };
+    }).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+    const bodyNames = new Set(bodies.map((b) => b.name));
     for (const l of all) {
       const type = l.type?.name || '';
       if (!l.hide_in_starmap || /^Asteroid|SolarSystem|JumpPoint|Star$/.test(type) || !l.name || NOT_LOOT.test(l.name)) continue;
       const kind = LOOT_KINDS.find(([re]) => re.test(l.name))?.[1];
       if (!kind) continue; // hidden hospitals, arenas and event halls aren't loot sites
-      const sys = String(l.system || '').replace(/ System$/, '');
+      const sys = sysOf(l);
       const parent = l.parent?.name && !/PLACEHOLDER|UNINITIALIZED/.test(l.parent.name) ? l.parent.name : '';
       const desc = /PLACEHOLDER|UNINITIALIZED/.test(l.description || '') ? '' : (l.description || '').split('\n')[0];
       const key = [l.name, parent, sys].join('|');
       const g = groups.get(key);
       if (g) { g.count++; g.missions = Math.max(g.missions, l.mission_count || 0); }
-      else groups.set(key, { name: l.name, kind, sys, parent, designation: l.designation || '', desc, missions: l.mission_count || 0, count: 1 });
+      else groups.set(key, { name: l.name, kind, sys, parent, body: bodyNames.has(parent) ? parent : '', designation: l.designation || '', desc, missions: l.mission_count || 0, count: 1 });
     }
     const sites = [...groups.values()].sort((a, b) => a.sys.localeCompare(b.sys) || a.parent.localeCompare(b.parent) || a.name.localeCompare(b.name, undefined, { numeric: true }));
-    return { sites, kinds: [...new Set(sites.map((s) => s.kind))].sort(), total: sites.reduce((n, s) => n + s.count, 0) };
+    return { sites, bodies, kinds: [...new Set(sites.map((s) => s.kind))].sort(), total: sites.reduce((n, s) => n + s.count, 0) };
+  });
+}
+
+// ---------- FPS gear (personal weapons and armor) ----------
+
+function gearStats(it) {
+  const s = {};
+  const w = it.personal_weapon;
+  if (w) {
+    s.dps = w.damage?.dps_total || 0; s.alpha = w.damage?.alpha_total || 0; s.rpm = w.rpm || 0;
+    s.mag = w.magazine_size || 0; s.range = w.effective_range || w.range || 0; s.wclass = w.class || ''; s.wtype = w.type || '';
+  }
+  const c = it.clothing || it.suit_armor;
+  if (c) {
+    const m = c.damage_resistance_map?.physical;
+    s.dr = m != null ? Math.round((1 - m) * 100) : 0;
+    s.tmin = it.temperature_resistance?.min ?? null; s.tmax = it.temperature_resistance?.max ?? null;
+  }
+  if (it.inventory?.scu_converted) s.carry = it.inventory.scu_converted;
+  const fit = (it.description_data || []).find((d) => d.name === 'Core Compatibility')?.value;
+  if (fit) s.compat = fit;
+  return s;
+}
+
+/**
+ * Every item of one gear type, with colour and skin variants folded into a
+ * single family that carries the base stats and the cheapest variant on sale.
+ */
+export function gearItems(type) {
+  return cached('gear:' + type, async () => {
+    const q = `items?filter%5Btype%5D=${encodeURIComponent(type)}&limit=100&page=`;
+    const first = await getJson(WIKI + q + 1);
+    const pages = Math.min(first.meta?.last_page || 1, 12);
+    const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => getJson(WIKI + q + (i + 2))));
+    const all = [first, ...rest].flatMap((b) => b.data || []).filter((i) => i.name && !/PLACEHOLDER/.test(i.name));
+    const norm = (n) => n.replace(/\s*["“][^"”]+["”]/, '').replace(/\s+/g, ' ').trim();
+    const bases = [...new Set(all.filter((i) => i.is_base_variant).map((i) => norm(i.name)))].sort((a, b) => b.length - a.length);
+    const fams = new Map();
+    for (const it of all) {
+      const n = norm(it.name);
+      const c = toCandidate(it);
+      const gs = gearStats(it);
+      // No base variant to anchor on: fold items that share a two-word model name and identical stats.
+      const key = bases.find((b) => n === b || n.startsWith(b + ' '))
+        || '~' + n.split(' ').slice(0, 2).join(' ') + '|' + [it.sub_type, c.maker, gs.dps, gs.dr, gs.carry, gs.tmin, gs.tmax].join('|');
+      let f = fams.get(key);
+      if (!f) { f = { key, name: key.startsWith('~') ? n : key, sub: it.sub_type || '', maker: c.maker, stats: null, rep: null, variants: 0, best: null, anyBlueprint: '' }; fams.set(key, f); }
+      else if (key.startsWith('~')) {
+        // Family name = the words every member shares.
+        const a = f.name.split(' '), b = n.split(' ');
+        let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++;
+        f.name = a.slice(0, Math.max(i, 2)).join(' ');
+      }
+      f.variants++;
+      if (!f.rep || it.is_base_variant) { f.rep = c; f.stats = gs; f.sub = it.sub_type || f.sub; }
+      if (c.price && (!f.best || c.price < f.best.price)) f.best = c;
+      if (c.blueprint && !f.anyBlueprint) f.anyBlueprint = c.blueprint;
+    }
+    return [...fams.values()].map((f) => {
+      const pick = f.best || f.rep;
+      return {
+        key: f.key, name: f.name, uuid: pick.uuid, variant: pick.name !== f.name ? pick.name : '', variants: f.variants, sub: f.sub, maker: f.maker,
+        stats: f.stats, price: f.best?.price || 0, terminal: f.best?.terminal || '', loc: f.best?.loc || '', blueprint: pick.blueprint || f.anyBlueprint,
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name));
   });
 }

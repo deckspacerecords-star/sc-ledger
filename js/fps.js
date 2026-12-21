@@ -1,0 +1,223 @@
+import { gearItems, wikiSources } from './api.js';
+import { sourcesHtml } from './loadouts.js';
+import { esc, num, price, compact, debounce, store, loading, empty } from './util.js';
+
+const primary = (c) => (c.sub === 'Medium' || c.sub === 'Large') && c.stats.wtype;
+const SLOTS = [
+  { id: 'primary1', label: 'Primary weapon', group: 'Weapons', type: 'WeaponPersonal', kind: 'weapon', fits: primary },
+  { id: 'primary2', label: 'Second weapon', group: 'Weapons', type: 'WeaponPersonal', kind: 'weapon', fits: primary },
+  { id: 'sidearm', label: 'Sidearm', group: 'Weapons', type: 'WeaponPersonal', kind: 'weapon', fits: (c) => c.sub === 'Small' && c.stats.wtype },
+  { id: 'helmet', label: 'Helmet', group: 'Armor', type: 'Char_Armor_Helmet', kind: 'armor' },
+  { id: 'torso', label: 'Core', group: 'Armor', type: 'Char_Armor_Torso', kind: 'armor' },
+  { id: 'arms', label: 'Arms', group: 'Armor', type: 'Char_Armor_Arms', kind: 'armor' },
+  { id: 'legs', label: 'Legs', group: 'Armor', type: 'Char_Armor_Legs', kind: 'armor' },
+  { id: 'undersuit', label: 'Undersuit', group: 'Armor', type: 'Char_Armor_Undersuit', kind: 'armor' },
+  { id: 'backpack', label: 'Backpack', group: 'Armor', type: 'Char_Armor_Backpack', kind: 'pack' },
+];
+
+const carryText = (n) => (n ? `${compact(n)} µSCU` : '');
+function statText(slot, s) {
+  if (!s) return '';
+  if (slot.kind === 'weapon') return [s.dps && `${num(s.dps)} DPS`, s.alpha && `${num(s.alpha)} dmg`, s.rpm && `${num(s.rpm)} RPM`, s.mag && `${s.mag} rds`].filter(Boolean).join(' · ');
+  if (slot.kind === 'pack') return [carryText(s.carry) && 'Carries ' + carryText(s.carry), s.compat && `fits ${s.compat} cores`].filter(Boolean).join(' · ');
+  return [`${s.dr || 0}% damage reduction`, s.tmin != null && `${s.tmin} to ${s.tmax} °C`, s.carry && carryText(s.carry)].filter(Boolean).join(' · ');
+}
+const power = (slot, s) => (slot.kind === 'weapon' ? s.dps || 0 : slot.kind === 'pack' ? s.carry || 0 : (s.dr || 0) * 1e6 + (s.carry || 0));
+const spec = (slot, c) => [slot.kind === 'weapon' ? [c.stats.wclass, c.stats.wtype].filter(Boolean).join(' ') : c.sub !== 'UNDEFINED' && c.sub, c.maker].filter(Boolean).join(' · ');
+const packFits = (pack, core) => !pack?.stats.compat || /all/i.test(pack.stats.compat) || !core || pack.stats.compat.toLowerCase().includes((core.sub || '').toLowerCase());
+const saved = () => store.get('fpsLoadouts', []);
+const snap = (c) => ({ key: c.key, uuid: c.uuid, name: c.name, variant: c.variant, sub: c.sub, maker: c.maker, stats: c.stats, price: c.price, terminal: c.terminal, loc: c.loc, blueprint: c.blueprint });
+
+export async function fpsBuilder(view, savedId) {
+  const existing = savedId ? saved().find((l) => l.id === savedId) : null;
+  const st = { id: existing?.id || null, name: existing?.name || '', picks: { ...(existing?.picks || {}) } };
+  let busy = '';
+
+  const pool = (slot) => gearItems(slot.type).then((list) => list.filter((c) => !slot.fits || slot.fits(c)));
+
+  const totals = () => {
+    const t = { cost: 0, unpriced: 0, dps: 0, carry: 0, dr: [], filled: 0 };
+    for (const slot of SLOTS) {
+      const c = st.picks[slot.id];
+      if (!c) continue;
+      t.filled++;
+      if (c.price) t.cost += c.price; else t.unpriced++;
+      if (slot.kind === 'weapon') t.dps = Math.max(t.dps, c.stats.dps || 0);
+      if (c.stats.carry) t.carry += c.stats.carry;
+      if (['helmet', 'torso', 'arms', 'legs'].includes(slot.id)) t.dr.push(c.stats.dr || 0);
+    }
+    return t;
+  };
+
+  const maxSpec = async (shopsOnly) => {
+    busy = 'Loading every weapon and armor piece…';
+    draw();
+    try {
+      const ok = (c) => !shopsOnly || c.price;
+      const rank = (slot, list) => list.filter(ok).sort((a, b) => power(slot, b.stats) - power(slot, a.stats) || (a.price || Infinity) - (b.price || Infinity));
+      const pools = await Promise.all(SLOTS.map((s) => pool(s)));
+      const by = Object.fromEntries(SLOTS.map((s, i) => [s.id, pools[i]]));
+      // Rocket launchers top raw DPS but make poor everyday primaries, so rank rifle-class weapons.
+      const guns = rank(SLOTS[0], by.primary1.filter((c) => c.sub === 'Medium'));
+      if (guns[0]) st.picks.primary1 = snap(guns[0]);
+      if (guns[1]) st.picks.primary2 = snap(guns[1]);
+      // Full suits (power armor, exploration suits) come as "heavy undersuits" and don't take separate armor.
+      const fullSuits = new Set(by.undersuit.filter((c) => c.sub === 'Heavy').map((c) => c.name.split(' ')[0]));
+      for (const slot of SLOTS.slice(2)) {
+        let list = rank(slot, by[slot.id]);
+        if (slot.kind === 'armor') list = list.filter((c) => !fullSuits.has(c.name.split(' ')[0]));
+        if (slot.id === 'backpack') list = list.filter((c) => packFits(c, st.picks.torso));
+        if (list[0]) st.picks[slot.id] = snap(list[0]);
+      }
+    } finally { busy = ''; }
+    if (view.isConnected) draw();
+  };
+
+  const draw = () => {
+    const t = totals();
+    const avgDr = t.dr.length ? Math.round(t.dr.reduce((a, b) => a + b, 0) / t.dr.length) : 0;
+    const list = savedId ? [] : saved();
+    const picked = SLOTS.filter((s) => st.picks[s.id]);
+    const byShop = new Map();
+    for (const s of picked) {
+      const c = st.picks[s.id], k = c.terminal ? `${c.terminal}|${c.loc}` : '';
+      if (!byShop.has(k)) byShop.set(k, []);
+      byShop.get(k).push(c);
+    }
+    const clash = st.picks.backpack && !packFits(st.picks.backpack, st.picks.torso);
+    view.innerHTML = `
+      <a class="back" href="#/loadouts">‹ Loadouts</a>
+      <h1>FPS loadout</h1>
+      <p class="sub">Build an on-foot kit: three weapons and a full suit of armor, priced from live shop data.</p>
+      <div class="chips"><a class="chip" href="#/loadouts">Ships</a><a class="chip on" href="#/loadouts/fps">FPS gear</a></div>
+      ${list.length ? `<h2>Saved FPS loadouts</h2><div class="list">${list.map((l) => `
+        <a class="row" href="#/loadouts/fps/${esc(l.id)}">
+          <div class="main"><div class="title">${esc(l.name)}</div><div class="meta">${Object.keys(l.picks).length} of ${SLOTS.length} slots filled</div></div>
+          <div class="side"><div class="big gold">${l.cost ? compact(l.cost) : '—'}</div><div class="small">aUEC</div></div>
+        </a>`).join('')}</div><h2>New loadout</h2>` : ''}
+      <div class="stats">
+        <div class="stat"><div class="k">Total cost</div><div class="v gold">${t.cost ? compact(t.cost) : '0'}</div><div class="d">${t.filled} of ${SLOTS.length} slots${t.unpriced ? ` · ${t.unpriced} not in shops` : ''}</div></div>
+        <div class="stat"><div class="k">Best weapon</div><div class="v">${t.dps ? num(t.dps) : '—'}</div><div class="d">DPS</div></div>
+        <div class="stat"><div class="k">Armor</div><div class="v">${t.dr.length ? avgDr + '%' : '—'}</div><div class="d">avg damage reduction</div></div>
+        <div class="stat"><div class="k">Carry</div><div class="v">${t.carry ? compact(t.carry) : '—'}</div><div class="d">µSCU total</div></div>
+      </div>
+      <div class="namebar">
+        <input type="text" id="name" maxlength="40" placeholder="Name this loadout" value="${esc(st.name)}">
+        <button class="btn" id="save" ${t.filled ? '' : 'disabled'}>${st.id ? 'Update' : 'Save'}</button>
+      </div>
+      <div class="btn-row" style="margin-top:0">
+        <button class="btn" id="max" ${busy ? 'disabled' : ''}>${busy ? 'Loading gear…' : 'Max spec'}</button>
+        <button class="btn ghost" id="maxshop" ${busy ? 'disabled' : ''}>Max spec, shops only</button>
+        ${t.filled ? '<button class="btn ghost" id="reset">Clear all</button>' : ''}
+        ${st.id ? '<button class="btn danger" id="delete">Delete</button>' : ''}
+      </div>
+      ${busy ? `<p class="note" style="margin:0 0 8px">${esc(busy)}</p>` : ''}
+      ${clash ? `<p class="note bad" style="margin:0 0 8px">This backpack only fits ${esc(st.picks.backpack.stats.compat)} cores.</p>` : ''}
+      ${['Weapons', 'Armor'].map((g) => `<h2>${g}</h2><div class="list">${SLOTS.filter((s) => s.group === g).map((s) => {
+        const c = st.picks[s.id];
+        return `<button class="row slot${c ? ' changed' : ''}" data-slot="${s.id}">
+          <div class="main">
+            <div class="title">${c ? esc(c.name) : `<span class="muted">Choose ${esc(s.label.toLowerCase())}</span>`}</div>
+            <div class="meta">${esc(s.label)}${c ? ' · ' + esc(spec(s, c)) : ''}</div>
+            ${c ? `<div class="meta">${esc(statText(s, c.stats))}</div>` : ''}
+          </div>
+          <div class="side"><div class="swap">${c ? 'Swap' : 'Pick'} ›</div><div class="small">${c?.price ? price(c.price) : ''}</div></div>
+        </button>`;
+      }).join('')}</div>`).join('')}
+      ${picked.length ? `<h2>Shopping list</h2><div class="list">${[...byShop.entries()].map(([k, items]) => `
+        <div class="row route">
+          <div class="head"><span class="title">${k ? esc(items[0].terminal) : 'Not sold in shops'}</span><span class="gold"><b>${k ? price(items.reduce((n, c) => n + c.price, 0)) : ''}</b></span></div>
+          ${k ? `<div class="meta">${esc(items[0].loc)}</div>
+          <div class="legs">${items.map((c) => `<div class="leg"><span>${esc(c.variant || c.name)}</span><span>${price(c.price)}</span></div>`).join('')}</div>`
+          : items.map((c) => `<div class="src"><div class="title">${esc(c.name)}</div><div data-src="${esc(c.uuid)}" data-bp="${esc(c.blueprint || '')}"><div class="meta">Finding where to get it…</div></div></div>`).join('')}
+        </div>`).join('')}</div>` : ''}
+      <p class="note">Prices are for the cheapest colour of each piece on sale. Each gear list downloads the first time you open its slot.</p>`;
+
+    view.querySelector('#name').addEventListener('input', (e) => { st.name = e.target.value; });
+    view.querySelector('#save').addEventListener('click', () => {
+      const all = saved();
+      st.id = st.id || Date.now().toString(36);
+      st.name = st.name.trim() || 'FPS loadout';
+      const rec = { id: st.id, name: st.name, picks: st.picks, cost: totals().cost, updated: Date.now() };
+      const i = all.findIndex((l) => l.id === st.id);
+      if (i >= 0) all[i] = rec; else all.unshift(rec);
+      store.set('fpsLoadouts', all);
+      savedId = st.id;
+      history.replaceState(null, '', `#/loadouts/fps/${st.id}`);
+      draw();
+      const b = view.querySelector('#save'); b.textContent = 'Saved ✓'; setTimeout(() => { if (b.isConnected) b.textContent = 'Update'; }, 1400);
+    });
+    view.querySelector('#max').addEventListener('click', () => maxSpec(false));
+    view.querySelector('#maxshop').addEventListener('click', () => maxSpec(true));
+    view.querySelector('#reset')?.addEventListener('click', () => { st.picks = {}; draw(); });
+    view.querySelector('#delete')?.addEventListener('click', () => {
+      if (!confirm(`Delete “${st.name}”?`)) return;
+      store.set('fpsLoadouts', saved().filter((l) => l.id !== st.id));
+      location.hash = '#/loadouts/fps';
+    });
+    view.querySelectorAll('[data-slot]').forEach((b) => b.addEventListener('click', () => pick(SLOTS.find((s) => s.id === b.dataset.slot))));
+    view.querySelectorAll('[data-src]').forEach((el) => {
+      wikiSources(el.dataset.src, el.dataset.bp).then((src) => { if (el.isConnected) el.innerHTML = sourcesHtml(src); },
+        () => { if (el.isConnected) el.innerHTML = '<div class="meta">Could not load sources.</div>'; });
+    });
+  };
+
+  const pick = (slot) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'sheet-wrap';
+    const ui = { sort: 'price', chip: 'All', q: '' };
+    let built = false;
+    const close = () => { wrap.remove(); removeEventListener('hashchange', close); };
+    addEventListener('hashchange', close);
+    const chipOf = (c) => (slot.kind === 'weapon' ? c.stats.wtype : c.sub === 'UNDEFINED' ? '' : c.sub);
+    const render = (list, err) => {
+      const cur = st.picks[slot.id];
+      const tags = list ? ['All', ...[...new Set(list.map(chipOf).filter(Boolean))].sort()] : [];
+      const q = ui.q.trim().toLowerCase();
+      const rows = (list || []).filter((c) => (ui.chip === 'All' || chipOf(c) === ui.chip) && (!q || c.name.toLowerCase().includes(q)))
+        .sort((a, b) => (ui.sort === 'stat' ? power(slot, b.stats) - power(slot, a.stats) : (a.price || Infinity) - (b.price || Infinity)) || a.name.localeCompare(b.name));
+      const body = err ? `<div class="error">${esc(err)}</div>` : !list ? loading('Loading gear…') : rows.length ? rows.slice(0, 150).map((c) => `
+        <button class="row${c.key === cur?.key ? ' sel' : ''}" data-key="${esc(c.key)}">
+          <div class="main">
+            <div class="title">${esc(c.name)}${c.variants > 1 ? ` <span class="tag">${c.variants} styles</span>` : ''}</div>
+            <div class="meta">${esc(spec(slot, c))}</div>
+            <div class="meta">${esc(statText(slot, c.stats))}</div>
+          </div>
+          <div class="side"><div class="big">${c.price ? price(c.price) : '<span class="muted">—</span>'}</div><div class="small">${esc(c.price ? c.terminal : c.blueprint ? 'craft · missions' : 'not in shops')}</div></div>
+        </button>`).join('') + (rows.length > 150 ? '<p class="note">Showing the first 150. Search to narrow it down.</p>' : '') : empty('Nothing matches.');
+      if (built && list) { wrap.querySelector('#plist').innerHTML = body; bind(rows); return; }
+      built = !!list;
+      wrap.innerHTML = `<div class="sheet" role="dialog" aria-label="Choose ${esc(slot.label)}">
+        <div class="sheet-head"><h3>${esc(slot.label)}</h3><button class="icon-btn" id="x" aria-label="Close">✕</button></div>
+        <div class="controls" style="margin:0 0 8px">
+          <input type="search" id="pq" placeholder="Search" autocomplete="off" value="${esc(ui.q)}">
+          <select id="psort"><option value="price">Sort: cheapest</option><option value="stat">Sort: strongest</option></select>
+          ${cur ? '<button class="btn ghost" id="clear">Remove</button>' : ''}
+        </div>
+        <div class="chips" id="pchips">${tags.map((t) => `<button class="chip${t === ui.chip ? ' on' : ''}" data-chip="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+        <div class="list" id="plist">${body}</div>
+      </div>`;
+      wrap.querySelector('#psort').value = ui.sort;
+      wrap.querySelector('#psort').addEventListener('change', (e) => { ui.sort = e.target.value; render(list, err); });
+      wrap.querySelector('#pq').addEventListener('input', debounce((e) => { ui.q = e.target.value; render(list); }));
+      wrap.querySelector('#x').addEventListener('click', close);
+      wrap.querySelector('#clear')?.addEventListener('click', () => { delete st.picks[slot.id]; close(); draw(); });
+      wrap.querySelectorAll('[data-chip]').forEach((b) => b.addEventListener('click', () => {
+        ui.chip = b.dataset.chip;
+        wrap.querySelectorAll('[data-chip]').forEach((x) => x.classList.toggle('on', x === b));
+        render(list);
+      }));
+      bind(rows);
+    };
+    const bind = (rows) => wrap.querySelectorAll('[data-key]').forEach((b) => b.addEventListener('click', () => {
+      st.picks[slot.id] = snap(rows.find((r) => r.key === b.dataset.key));
+      close(); draw();
+    }));
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+    document.body.appendChild(wrap);
+    render();
+    pool(slot).then((l) => { if (wrap.isConnected) render(l); }, (e) => { if (wrap.isConnected) render(null, e.message); });
+  };
+
+  draw();
+}

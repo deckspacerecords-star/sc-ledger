@@ -646,3 +646,69 @@ export function gearItems(type) {
     }).sort((a, b) => a.name.localeCompare(b.name));
   });
 }
+
+// ---------- Decor: flair, plushies, plants, furniture and hunting trophies ----------
+
+const DECOR_WORDS = /plush|poster|plant|model|figur|bobble|troph|flag|statue|sculpture|lamp|painting|hologram|replica|schematic|sign$|mug$|skull|medal|marker|coin display|patch collection|meditation|dashbot|neon/i;
+const ANIMALS = [['Kopion', /kopion/i], ['Quasi Grazer', /quasi ?grazer/i], ['Valakkar', /valakkar/i], ['Marok', /marok/i], ['Yormandi', /yormandi/i], ['Stone Bug', /stone bug/i], ["Leyland's Tortoise", /tortoise/i]];
+const decorKind = (it, animal, furniture) => {
+  const n = it.name;
+  if (animal) return 'Hunting trophies';
+  if (/plush/i.test(n)) return 'Plushies';
+  if (/plant|bloom|tree|bonsai|flower|cactus/i.test(n)) return 'Plants';
+  if (/poster|painting|schematic|plaque|sign$|calendar|picture/i.test(n) || /^Flair_Wall/.test(it.sub_type || '') || it.type === 'Flair_Wall') return 'Wall art';
+  if (furniture || /table|chair|stool|cot$|locker|jukebox|fish tank|beanbag|bed$|sofa|couch|sentinel 88g/i.test(n)) return 'Furniture';
+  if (it.type === 'Flair_Cockpit') return 'Cockpit flair';
+  if (/model|figur|bobble|dashbot|replica|sculpture|statue/i.test(n)) return 'Models and figures';
+  return 'Trophies and keepsakes';
+};
+
+/** Everything meant for decorating a ship or hab, with how to get each piece. */
+export function decorData() {
+  return cached('decor', async () => {
+    const page = (type, p = 1) => getJson(`${WIKI}items?filter%5Btype%5D=${type}&limit=100&page=${p}`);
+    const flairTypes = ['Flair_Surface', 'Flair_Cockpit', 'Flair_Floor', 'Flair_Wall'];
+    const [flair, misc1, shopRows] = await Promise.all([
+      Promise.all(flairTypes.map((t) => page(t))),
+      page('Misc'),
+      Promise.all([75, 107].map((c) => uex('items_prices?id_category=' + c).catch(() => []))),
+    ]);
+    const miscRest = await Promise.all(Array.from({ length: Math.min(misc1.meta?.last_page || 1, 10) - 1 }, (_, i) => page('Misc', i + 2)));
+    const by = new Map();
+    const put = (e) => {
+      const o = by.get(e.name);
+      if (!o) { by.set(e.name, e); return; }
+      // Same name twice: keep the better-documented copy, and any price or photo either one has.
+      if (e.price && (!o.price || e.price < o.price)) Object.assign(o, { price: e.price, terminal: e.terminal, loc: e.loc });
+      o.photo = o.photo || e.photo; o.desc = o.desc || e.desc; o.event = o.event || e.event; o.loot = o.loot || e.loot;
+    };
+    const add = (it) => {
+      if (!it.name || /PLACEHOLDER|^[a-z0-9_]+$/.test(it.name) || /^@/.test(it.name)) return;
+      const animal = it.sub_type === 'Harvestable' || /kopion horn|marok gem/i.test(it.name) ? (ANIMALS.find(([, re]) => re.test(it.name)) || [])[0] : '';
+      const isFlair = flairTypes.includes(it.type);
+      if (!isFlair && !animal && !(DECOR_WORDS.test(it.name) || /^Flair|^Trophy$/.test(it.sub_type || ''))) return;
+      if (!isFlair && !animal && /kit$|pistol case|toolbox|skewer/i.test(it.name)) return;
+      const c = toCandidate(it);
+      const text = typeof it.description === 'string' ? it.description : it.description?.en_EN || '';
+      put({
+        id: it.uuid, name: it.name, kind: decorKind(it, animal), animal: animal || '', photo: it.images?.[0]?.thumbnail_url || '',
+        desc: /^@/.test(text) ? '' : text.replace(/\s+/g, ' ').trim().slice(0, 400),
+        price: c.price, terminal: c.terminal, loc: c.loc, event: (it.event_source || [])[0] || '', loot: !!it.is_lootable,
+      });
+    };
+    for (const b of [...flair, misc1, ...miscRest]) for (const it of b.data || []) add(it);
+    // Furniture and a few figures that only the shop price list knows about.
+    const shop = new Map();
+    for (const r of shopRows.flat()) {
+      if (!(r.price_buy > 0)) continue;
+      const o = shop.get(r.item_name);
+      if (!o || r.price_buy < o.price) shop.set(r.item_name, { price: r.price_buy, terminal: r.terminal_name, loc: [r.star_system_name, r.city_name || r.space_station_name || r.outpost_name || r.moon_name || r.planet_name].filter(Boolean).join(' · '), uexId: r.id_item });
+    }
+    for (const [name, s] of shop) {
+      const o = by.get(name);
+      if (o) { if (!o.price || s.price < o.price) Object.assign(o, s); else o.uexId = s.uexId; } else by.set(name, { id: 'u' + s.uexId, name, kind: decorKind({ name }, '', true), animal: '', photo: '', desc: '', event: '', loot: false, ...s });
+    }
+    const items = [...by.values()].map((e) => ({ ...e, how: e.animal ? 'Hunting' : e.price ? 'Shops' : e.loot ? 'Loot' : e.event ? 'Events' : 'Store or rewards' })).sort((a, b) => a.name.localeCompare(b.name));
+    return { items, byId: new Map(items.map((e) => [e.id, e])) };
+  });
+}

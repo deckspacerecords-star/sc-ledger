@@ -25,7 +25,7 @@ function costOf(bp, idx) {
   return { cost, gather };
 }
 
-export const craftNav = (on) => `<div class="chips">${[['Shop prices', '#/items'], ['Hidden loot sites', '#/items/loot'], ['Crafting', '#/items/craft']]
+export const craftNav = (on) => `<div class="chips">${[['Shop prices', '#/items'], ['Hidden loot sites', '#/items/loot'], ['Crafting', '#/items/craft'], ['Decor', '#/items/decor']]
   .map(([t, h]) => `<a class="chip${t === on ? ' on' : ''}" href="${h}">${t}</a>`).join('')}</div>`;
 
 export async function craftList(view) {

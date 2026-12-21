@@ -2,9 +2,10 @@ import { clearCache, gameVersion } from './api.js';
 import * as api from './api.js';
 import { esc, loading } from './util.js';
 import { tradeList, tradeDetail, routes } from './trade.js';
-import { shipList, shipDetail, itemList, itemDetail, lootSites } from './catalog.js';
+import { shipList, shipDetail, itemList, itemDetail, lootSites, itemsNav } from './catalog.js';
 import { loadoutHome, loadoutBuilder } from './loadouts.js';
 import { movePage } from './move.js';
+import { decorPage } from './decor.js';
 import { mining } from './mining.js';
 import { fpsBuilder } from './fps.js';
 import { home, favs } from './favs.js';
@@ -25,7 +26,7 @@ const ROUTES = {
   routes: (v) => routes(v),
   mining: (v, id, sub) => mining(v, id, sub),
   ships: (v, id, sub) => (id === 'compare' ? shipCompare(v, sub) : id ? shipDetail(v, id) : shipList(v)),
-  items: (v, id, sub) => (id === 'loot' ? lootSites(v, sub) : id === 'craft' ? (sub ? craftPlan(v, sub) : craftList(v)) : id ? itemDetail(v, id) : itemList(v)),
+  items: (v, id, sub) => (id === 'decor' ? decorPage(v, itemsNav('Decor')) : id === 'loot' ? lootSites(v, sub) : id === 'craft' ? (sub ? craftPlan(v, sub) : craftList(v)) : id ? itemDetail(v, id) : itemList(v)),
   loadouts: (v, id, sub) => (id === 'move' ? movePage(v, sub) : id === 'fps' ? fpsBuilder(v, sub) : id ? loadoutBuilder(v, id, sub) : loadoutHome(v)),
 };
 

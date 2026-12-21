@@ -95,7 +95,7 @@ export async function shipDetail(view, id) {
 
 // ---------- Items ----------
 
-const itemsNav = (on) => `<div class="chips">${[['Shop prices', '#/items'], ['Hidden loot sites', '#/items/loot'], ['Crafting', '#/items/craft']]
+export const itemsNav = (on) => `<div class="chips">${[['Shop prices', '#/items'], ['Hidden loot sites', '#/items/loot'], ['Crafting', '#/items/craft'], ['Decor', '#/items/decor']]
   .map(([t, h]) => `<a class="chip${t === on ? ' on' : ''}" href="${h}">${t}</a>`).join('')}</div>`;
 
 /** Places that stay off the starmap until a mission or a close fly-by reveals them. */

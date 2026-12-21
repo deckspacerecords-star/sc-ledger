@@ -202,3 +202,7 @@ a.row:active, button.row:active { background: var(--panel-2); }
 .leg .swap { margin-top: 0; font-size: 13px; }
 .route .leg a { color: var(--text); font-weight: 600; }
 label.field select { width: 100%; }
+.magstep { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.magstep button { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--line, #2a3442); background: transparent; color: var(--text); font-size: 18px; line-height: 1; }
+.magstep button:disabled { opacity: .35; }
+.magstep b { min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; }

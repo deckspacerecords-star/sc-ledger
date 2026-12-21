@@ -1,4 +1,4 @@
-import { gearItems, attachmentItems, wikiSources } from './api.js';
+import { gearItems, attachmentItems, magazineItems, magazineFor, wikiSources } from './api.js';
 import { sourcesHtml } from './loadouts.js';
 import { esc, num, price, compact, debounce, store, loading, empty, pack, unpack, shareLink } from './util.js';
 
@@ -26,10 +26,16 @@ const power = (slot, s) => (slot.kind === 'weapon' ? s.dps || 0 : slot.kind === 
 const spec = (slot, c) => [slot.kind === 'weapon' ? [c.stats.wclass, c.stats.wtype].filter(Boolean).join(' ') : c.sub !== 'UNDEFINED' && c.sub, c.maker].filter(Boolean).join(' · ');
 const packFits = (pack, core) => !pack?.stats.compat || /all/i.test(pack.stats.compat) || !core || pack.stats.compat.toLowerCase().includes((core.sub || '').toLowerCase());
 const saved = () => store.get('fpsLoadouts', []);
-const snap = (c) => ({ key: c.key, uuid: c.uuid, name: c.name, variant: c.variant, sub: c.sub, maker: c.maker, stats: c.stats, mounts: c.mounts || [], att: {}, price: c.price, terminal: c.terminal, loc: c.loc, blueprint: c.blueprint });
+const snap = (c) => ({ key: c.key, uuid: c.uuid, name: c.name, variant: c.variant, sub: c.sub, maker: c.maker, stats: c.stats, mounts: c.mounts || [], magRef: c.magRef || null, att: {}, price: c.price, terminal: c.terminal, loc: c.loc, blueprint: c.blueprint });
 const attFits = (m, a) => a.sub === m.sub && a.size >= m.min && a.size <= m.max && (m.req || []).every((t) => a.tags.includes(t));
-/** A pick plus whatever is mounted on it. */
-const withAtt = (c) => [c, ...Object.values(c.att || {})];
+/** Spare magazines carried for a weapon: 4 for a long gun, 2 for a sidearm, unless changed. */
+const magCount = (slotId, c) => (c?.mag && typeof c.mag === 'object' && c.mag.name ? Math.max(0, Math.min(20, Math.round(Number(c.mags ?? (slotId === 'sidearm' ? 2 : 4))) || 0)) : 0);
+const slotOfPick = (picks, c) => Object.keys(picks).find((k) => picks[k] === c) || '';
+/** A pick plus whatever is mounted on it, and its spare magazines as one line. */
+const withAtt = (c, slotId = '') => {
+  const n = magCount(slotId, c);
+  return [c, ...Object.values(c.att || {}), ...(n ? [{ ...c.mag, variant: '', name: `${c.mag.name} ×${n}`, price: (c.mag.price || 0) * n }] : [])];
+};
 
 export async function fpsBuilder(view, savedId) {
   // A link made with Share carries the whole kit after "s=".
@@ -45,18 +51,40 @@ export async function fpsBuilder(view, savedId) {
     }
   }
   const badLink = shared && (shared.bad || !shared.p);
+
+  // Give every weapon its magazine. Older saves and bare picks only know the weapon, so look the rest up.
+  let fillingMags = false, magsFailed = false;
+  const fillMags = async () => {
+    const need = SLOTS.filter((s) => s.kind === 'weapon' && st.picks[s.id] && st.picks[s.id].mag === undefined);
+    if (!need.length || fillingMags || magsFailed) return;
+    fillingMags = true;
+    for (const s of need) st.picks[s.id].magWait = true;
+    try {
+      const mags = await magazineItems();
+      let guns = null;
+      for (const s of need) {
+        const c = st.picks[s.id];
+        if (!c) continue;
+        if (!c.magRef) { guns = guns || await gearItems('WeaponPersonal'); c.magRef = guns.find((g) => g.key === c.key || g.name === c.name)?.magRef || null; }
+        c.mag = magazineFor(c.magRef, mags);
+      }
+    } catch { magsFailed = true; /* no magazine rows this visit, rather than retrying on every redraw */ }
+    for (const s of need) if (st.picks[s.id]) delete st.picks[s.id].magWait;
+    fillingMags = false;
+    if (view.isConnected) draw();
+  };
   let busy = '';
 
   const pool = (slot) => gearItems(slot.type).then((list) => list.filter((c) => !slot.fits || slot.fits(c)));
 
   const totals = () => {
-    const t = { cost: 0, unpriced: 0, dps: 0, carry: 0, dr: [], filled: 0 };
+    const t = { cost: 0, unpriced: 0, dps: 0, carry: 0, dr: [], filled: 0, rounds: 0 };
     for (const slot of SLOTS) {
       const c = st.picks[slot.id];
       if (!c) continue;
       t.filled++;
-      for (const x of withAtt(c)) { if (x.price) t.cost += x.price; else t.unpriced++; }
-      if (slot.kind === 'weapon') t.dps = Math.max(t.dps, c.stats.dps || 0);
+      for (const x of withAtt(c, slot.id)) { if (x.price) t.cost += x.price; else t.unpriced++; }
+      if (slot.kind === 'weapon') { t.dps = Math.max(t.dps, c.stats.dps || 0); t.rounds += magCount(slot.id, c) * (c.mag?.cap || 0); }
       if (c.stats.carry) t.carry += c.stats.carry;
       if (['helmet', 'torso', 'arms', 'legs'].includes(slot.id)) t.dr.push(c.stats.dr || 0);
     }
@@ -88,12 +116,13 @@ export async function fpsBuilder(view, savedId) {
   };
 
   const draw = () => {
+    fillMags();
     const t = totals();
     const avgDr = t.dr.length ? Math.round(t.dr.reduce((a, b) => a + b, 0) / t.dr.length) : 0;
     const list = savedId ? [] : saved();
     const picked = SLOTS.filter((s) => st.picks[s.id]);
     const byShop = new Map();
-    for (const c of picked.flatMap((s) => withAtt(st.picks[s.id]))) {
+    for (const c of picked.flatMap((s) => withAtt(st.picks[s.id], s.id))) {
       const k = c.terminal ? `${c.terminal}|${c.loc}` : '';
       if (!byShop.has(k)) byShop.set(k, []);
       byShop.get(k).push(c);
@@ -147,7 +176,17 @@ export async function fpsBuilder(view, savedId) {
             </div>
             <div class="side"><div class="swap">${a ? 'Swap' : 'Add'} ›</div><div class="small">${a?.price ? price(a.price) : ''}</div></div>
           </button>`;
-        }).join('')}`;
+        }).join('')}${c?.mag ? (() => {
+          const n = magCount(s.id, c), m = c.mag;
+          return `<div class="row slot att${n ? ' changed' : ''}" style="cursor:default">
+            <div class="main">
+              <div class="title">${esc(m.name)}</div>
+              <div class="meta wrap">Spare ammo${m.cap ? ` · ${num(m.cap)} rounds each · ${num(n * m.cap)} spare rounds` : ''}</div>
+              <div class="meta wrap">${m.price ? `${price(m.price)} each · ${esc(m.terminal)}` : m.blueprint ? 'Not in shops · craft or missions' : 'Not sold in shops'}</div>
+            </div>
+            <div class="side"><div class="magstep"><button data-mag="${s.id}|-1" aria-label="One fewer magazine" ${n ? '' : 'disabled'}>−</button><b>${n}</b><button data-mag="${s.id}|1" aria-label="One more magazine" ${n < 20 ? '' : 'disabled'}>+</button></div><div class="small">${n && m.price ? price(m.price * n) : ''}</div></div>
+          </div>`;
+        })() : s.kind === 'weapon' && c?.magWait ? '<div class="row slot att" style="cursor:default"><div class="main"><div class="meta">Finding its magazine…</div></div></div>' : ''}`;
       }).join('')}</div>`).join('')}
       ${picked.length ? `<h2>Shopping list</h2><div class="list">${[...byShop.entries()].map(([k, items]) => `
         <div class="row route">
@@ -156,7 +195,7 @@ export async function fpsBuilder(view, savedId) {
           <div class="legs">${items.map((c) => `<div class="leg"><span>${esc(c.variant || c.name)}</span><span>${price(c.price)}</span></div>`).join('')}</div>`
           : items.map((c) => `<div class="src"><div class="title">${esc(c.name)}</div><div data-src="${esc(c.uuid)}" data-bp="${esc(c.blueprint || '')}"><div class="meta">Finding where to get it…</div></div></div>`).join('')}
         </div>`).join('')}</div>` : ''}
-      <p class="note">Prices are for the cheapest colour of each piece on sale. Each gear list downloads the first time you open its slot. Weapons keep their stock optic, barrel and underbarrel until you add your own; max spec leaves attachments to you.</p>`;
+      <p class="note">Prices are for the cheapest colour of each piece on sale. Each gear list downloads the first time you open its slot. Weapons keep their stock optic, barrel and underbarrel until you add your own; max spec leaves attachments to you. Each weapon comes with one loaded magazine; spare magazines start at 4 for a long gun and 2 for a sidearm.</p>`;
 
     view.querySelector('#name').addEventListener('input', (e) => { st.name = e.target.value; });
     view.querySelector('#save').addEventListener('click', () => {
@@ -187,6 +226,12 @@ export async function fpsBuilder(view, savedId) {
       location.hash = '#/loadouts/fps';
     });
     view.querySelectorAll('[data-slot]').forEach((b) => b.addEventListener('click', () => pick(SLOTS.find((s) => s.id === b.dataset.slot))));
+    view.querySelectorAll('[data-mag]').forEach((b) => b.addEventListener('click', () => {
+      const [sid, d] = b.dataset.mag.split('|'), c = st.picks[sid];
+      if (!c) return;
+      c.mags = Math.max(0, Math.min(20, magCount(sid, c) + Number(d)));
+      draw();
+    }));
     view.querySelectorAll('[data-att]').forEach((b) => b.addEventListener('click', () => { const [sid, mid] = b.dataset.att.split('|'); pickAtt(sid, mid); }));
     view.querySelectorAll('[data-src]').forEach((el) => {
       wikiSources(el.dataset.src, el.dataset.bp).then((src) => { if (el.isConnected) el.innerHTML = sourcesHtml(src); },

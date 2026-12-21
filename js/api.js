@@ -513,6 +513,34 @@ function mountsOf(it) {
   }));
 }
 
+/** Which magazine a personal weapon takes: the one it ships with, plus the tag any compatible one carries. */
+function magRefOf(it) {
+  const p = (it.ports || []).find((x) => x.name === 'magazine_attach');
+  return p ? { uuid: p.equipped_item_uuid || '', tags: p.required_tags || [] } : null;
+}
+
+/** Magazines and batteries for personal weapons. */
+export function magazineItems() {
+  return cached('magazines', async () => {
+    const d = await getJson(WIKI + 'items?filter%5Btype%5D=WeaponAttachment&filter%5Bsub_type%5D=Magazine&limit=100');
+    return (d.data || []).filter((it) => it.name && !/PLACEHOLDER/.test(it.name)).map((it) => {
+      const c = toCandidate(it);
+      const cap = it.magazine?.max_ammo_count || 0;
+      return { uuid: c.uuid, name: it.name.replace(/\s*\(\d+\s*cap\)/i, ''), cap: cap > 0 && cap < 20000 ? cap : 0, tags: it.tags || [],
+        price: c.price, terminal: c.terminal, loc: c.loc, blueprint: c.blueprint };
+    });
+  });
+}
+
+/** The magazine for a weapon: the stock one, unless a same-fit one is the version shops sell. */
+export function magazineFor(ref, mags) {
+  if (!ref) return null;
+  const stock = mags.find((m) => m.uuid === ref.uuid);
+  const fit = mags.filter((m) => ref.tags.length && ref.tags.every((t) => m.tags.includes(t)) && (!stock || m.name === stock.name));
+  const best = [stock, ...fit].filter(Boolean).sort((a, b) => (b.cap > 0) - (a.cap > 0) || (b.price > 0) - (a.price > 0) || (a.price || 0) - (b.price || 0))[0];
+  return best ? { uuid: best.uuid, name: best.name, cap: best.cap, price: best.price, terminal: best.terminal, loc: best.loc, blueprint: best.blueprint } : null;
+}
+
 const EFFECTS = {
   damage_change: 'damage', fire_rate_change: 'fire rate', projectile_speed_change: 'projectile speed', heat_generation_change: 'heat',
   sound_radius_change: 'sound', muzzle_flash_change: 'muzzle flash', spread_change: 'spread', aim_recoil_change: 'recoil when aiming', visual_recoil_change: 'visual recoil',
@@ -576,7 +604,7 @@ export function gearItems(type) {
         f.name = a.slice(0, Math.max(i, 2)).join(' ');
       }
       f.variants++;
-      if (!f.rep || it.is_base_variant) { f.rep = c; f.stats = gs; f.sub = it.sub_type || f.sub; f.mounts = mountsOf(it); }
+      if (!f.rep || it.is_base_variant) { f.rep = c; f.stats = gs; f.sub = it.sub_type || f.sub; f.mounts = mountsOf(it); f.magRef = magRefOf(it); }
       if (c.price && (!f.best || c.price < f.best.price)) f.best = c;
       if (c.blueprint && !f.anyBlueprint) f.anyBlueprint = c.blueprint;
     }
@@ -584,7 +612,7 @@ export function gearItems(type) {
       const pick = f.best || f.rep;
       return {
         key: f.key, name: f.name, uuid: pick.uuid, variant: pick.name !== f.name ? pick.name : '', variants: f.variants, sub: f.sub, maker: f.maker,
-        stats: f.stats, mounts: f.mounts || [], price: f.best?.price || 0, terminal: f.best?.terminal || '', loc: f.best?.loc || '', blueprint: pick.blueprint || f.anyBlueprint,
+        stats: f.stats, mounts: f.mounts || [], magRef: f.magRef || null, price: f.best?.price || 0, terminal: f.best?.terminal || '', loc: f.best?.loc || '', blueprint: pick.blueprint || f.anyBlueprint,
       };
     }).sort((a, b) => a.name.localeCompare(b.name));
   });

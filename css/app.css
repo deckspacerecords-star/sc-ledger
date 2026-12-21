@@ -169,3 +169,5 @@ a.row:active, button.row:active { background: var(--panel-2); }
 .body.none .bcount { color: var(--muted); }
 .body.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .sheet .chips, .sheet .controls { flex: none; }
+.slot.att { margin-left: 18px; width: calc(100% - 18px); padding: 8px 12px; background: var(--panel-2); }
+.slot.att .title { font-size: 14px; }

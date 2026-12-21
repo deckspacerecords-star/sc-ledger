@@ -338,6 +338,49 @@ function gearStats(it) {
   return s;
 }
 
+const MOUNTS = { optics_attach: ['Optic', 'IronSight'], barrel_attach: ['Barrel', 'Barrel'], underbarrel_attach: ['Underbarrel', 'BottomAttachment'] };
+
+/** The optic, barrel and underbarrel mounts on a personal weapon. */
+function mountsOf(it) {
+  return (it.ports || []).filter((p) => MOUNTS[p.name] && p.type === 'WeaponAttachment').map((p) => ({
+    id: p.name, label: MOUNTS[p.name][0], sub: MOUNTS[p.name][1],
+    min: p.sizes?.min ?? 1, max: p.sizes?.max ?? p.sizes?.min ?? 1, req: p.required_tags || [],
+  }));
+}
+
+const EFFECTS = {
+  damage_change: 'damage', fire_rate_change: 'fire rate', projectile_speed_change: 'projectile speed', heat_generation_change: 'heat',
+  sound_radius_change: 'sound', muzzle_flash_change: 'muzzle flash', spread_change: 'spread', aim_recoil_change: 'recoil when aiming', visual_recoil_change: 'visual recoil',
+};
+
+/** Optics, barrels and underbarrel attachments, with skins folded together. */
+export function attachmentItems() {
+  return cached('attachments', async () => {
+    const q = 'items?filter%5Btype%5D=WeaponAttachment&limit=100&page=';
+    const first = await getJson(WIKI + q + 1);
+    const pages = Math.min(first.meta?.last_page || 1, 8);
+    const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => getJson(WIKI + q + (i + 2))));
+    const fams = new Map();
+    for (const it of [first, ...rest].flatMap((b) => b.data || [])) {
+      if (!['IronSight', 'Barrel', 'BottomAttachment'].includes(it.sub_type) || !it.name || /PLACEHOLDER/.test(it.name)) continue;
+      const c = toCandidate(it);
+      const dd = Object.fromEntries((it.description_data || []).map((d) => [d.name, d.value]));
+      const fx = { ...(it.weapon_modifier?.base || {}), ...(it.stabilizer || {}) };
+      if (it.weapon_modifier?.spread?.min_change) fx.spread_change = it.weapon_modifier.spread.min_change;
+      const effects = Object.entries(EFFECTS).filter(([k]) => fx[k]).map(([k, label]) => `${fx[k] > 0 ? '+' : ''}${Math.round(fx[k] * 100)}% ${label}`);
+      const key = it.sub_type + '|' + it.size + '|' + it.name.replace(/\s*["“][^"”]+["”]/, '').replace(/\s+/g, ' ').trim();
+      const a = {
+        key, uuid: c.uuid, name: key.split('|')[2].replace(/([a-z])\d$/, '$1'), sub: it.sub_type, size: it.size || 1, maker: c.maker, tags: it.tags || [],
+        desc: [dd.Type, dd.Magnification, ...effects].filter(Boolean).join(' · '), zoom: it.iron_sight?.zoom_scale || 0,
+        price: c.price, terminal: c.terminal, loc: c.loc, blueprint: c.blueprint, variant: c.name,
+      };
+      const o = fams.get(key);
+      if (!o || (a.price && (!o.price || a.price < o.price))) fams.set(key, a);
+    }
+    return [...fams.values()].sort((a, b) => a.name.localeCompare(b.name));
+  });
+}
+
 /**
  * Every item of one gear type, with colour and skin variants folded into a
  * single family that carries the base stats and the cheapest variant on sale.
@@ -368,7 +411,7 @@ export function gearItems(type) {
         f.name = a.slice(0, Math.max(i, 2)).join(' ');
       }
       f.variants++;
-      if (!f.rep || it.is_base_variant) { f.rep = c; f.stats = gs; f.sub = it.sub_type || f.sub; }
+      if (!f.rep || it.is_base_variant) { f.rep = c; f.stats = gs; f.sub = it.sub_type || f.sub; f.mounts = mountsOf(it); }
       if (c.price && (!f.best || c.price < f.best.price)) f.best = c;
       if (c.blueprint && !f.anyBlueprint) f.anyBlueprint = c.blueprint;
     }
@@ -376,7 +419,7 @@ export function gearItems(type) {
       const pick = f.best || f.rep;
       return {
         key: f.key, name: f.name, uuid: pick.uuid, variant: pick.name !== f.name ? pick.name : '', variants: f.variants, sub: f.sub, maker: f.maker,
-        stats: f.stats, price: f.best?.price || 0, terminal: f.best?.terminal || '', loc: f.best?.loc || '', blueprint: pick.blueprint || f.anyBlueprint,
+        stats: f.stats, mounts: f.mounts || [], price: f.best?.price || 0, terminal: f.best?.terminal || '', loc: f.best?.loc || '', blueprint: pick.blueprint || f.anyBlueprint,
       };
     }).sort((a, b) => a.name.localeCompare(b.name));
   });

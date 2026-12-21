@@ -1,4 +1,4 @@
-import { gearItems, wikiSources } from './api.js';
+import { gearItems, attachmentItems, wikiSources } from './api.js';
 import { sourcesHtml } from './loadouts.js';
 import { esc, num, price, compact, debounce, store, loading, empty } from './util.js';
 
@@ -26,7 +26,10 @@ const power = (slot, s) => (slot.kind === 'weapon' ? s.dps || 0 : slot.kind === 
 const spec = (slot, c) => [slot.kind === 'weapon' ? [c.stats.wclass, c.stats.wtype].filter(Boolean).join(' ') : c.sub !== 'UNDEFINED' && c.sub, c.maker].filter(Boolean).join(' · ');
 const packFits = (pack, core) => !pack?.stats.compat || /all/i.test(pack.stats.compat) || !core || pack.stats.compat.toLowerCase().includes((core.sub || '').toLowerCase());
 const saved = () => store.get('fpsLoadouts', []);
-const snap = (c) => ({ key: c.key, uuid: c.uuid, name: c.name, variant: c.variant, sub: c.sub, maker: c.maker, stats: c.stats, price: c.price, terminal: c.terminal, loc: c.loc, blueprint: c.blueprint });
+const snap = (c) => ({ key: c.key, uuid: c.uuid, name: c.name, variant: c.variant, sub: c.sub, maker: c.maker, stats: c.stats, mounts: c.mounts || [], att: {}, price: c.price, terminal: c.terminal, loc: c.loc, blueprint: c.blueprint });
+const attFits = (m, a) => a.sub === m.sub && a.size >= m.min && a.size <= m.max && (m.req || []).every((t) => a.tags.includes(t));
+/** A pick plus whatever is mounted on it. */
+const withAtt = (c) => [c, ...Object.values(c.att || {})];
 
 export async function fpsBuilder(view, savedId) {
   const existing = savedId ? saved().find((l) => l.id === savedId) : null;
@@ -41,7 +44,7 @@ export async function fpsBuilder(view, savedId) {
       const c = st.picks[slot.id];
       if (!c) continue;
       t.filled++;
-      if (c.price) t.cost += c.price; else t.unpriced++;
+      for (const x of withAtt(c)) { if (x.price) t.cost += x.price; else t.unpriced++; }
       if (slot.kind === 'weapon') t.dps = Math.max(t.dps, c.stats.dps || 0);
       if (c.stats.carry) t.carry += c.stats.carry;
       if (['helmet', 'torso', 'arms', 'legs'].includes(slot.id)) t.dr.push(c.stats.dr || 0);
@@ -79,8 +82,8 @@ export async function fpsBuilder(view, savedId) {
     const list = savedId ? [] : saved();
     const picked = SLOTS.filter((s) => st.picks[s.id]);
     const byShop = new Map();
-    for (const s of picked) {
-      const c = st.picks[s.id], k = c.terminal ? `${c.terminal}|${c.loc}` : '';
+    for (const c of picked.flatMap((s) => withAtt(st.picks[s.id]))) {
+      const k = c.terminal ? `${c.terminal}|${c.loc}` : '';
       if (!byShop.has(k)) byShop.set(k, []);
       byShop.get(k).push(c);
     }
@@ -122,7 +125,16 @@ export async function fpsBuilder(view, savedId) {
             ${c ? `<div class="meta">${esc(statText(s, c.stats))}</div>` : ''}
           </div>
           <div class="side"><div class="swap">${c ? 'Swap' : 'Pick'} ›</div><div class="small">${c?.price ? price(c.price) : ''}</div></div>
-        </button>`;
+        </button>${(c?.mounts || []).map((m) => {
+          const a = c.att?.[m.id];
+          return `<button class="row slot att${a ? ' changed' : ''}" data-att="${s.id}|${m.id}">
+            <div class="main">
+              <div class="title">${a ? esc(a.name) : '<span class="muted">Stock</span>'}</div>
+              <div class="meta">${esc(m.label)} · S${m.min}${m.max > m.min ? '–' + m.max : ''}${a?.desc ? ' · ' + esc(a.desc) : ''}</div>
+            </div>
+            <div class="side"><div class="swap">${a ? 'Swap' : 'Add'} ›</div><div class="small">${a?.price ? price(a.price) : ''}</div></div>
+          </button>`;
+        }).join('')}`;
       }).join('')}</div>`).join('')}
       ${picked.length ? `<h2>Shopping list</h2><div class="list">${[...byShop.entries()].map(([k, items]) => `
         <div class="row route">
@@ -131,7 +143,7 @@ export async function fpsBuilder(view, savedId) {
           <div class="legs">${items.map((c) => `<div class="leg"><span>${esc(c.variant || c.name)}</span><span>${price(c.price)}</span></div>`).join('')}</div>`
           : items.map((c) => `<div class="src"><div class="title">${esc(c.name)}</div><div data-src="${esc(c.uuid)}" data-bp="${esc(c.blueprint || '')}"><div class="meta">Finding where to get it…</div></div></div>`).join('')}
         </div>`).join('')}</div>` : ''}
-      <p class="note">Prices are for the cheapest colour of each piece on sale. Each gear list downloads the first time you open its slot.</p>`;
+      <p class="note">Prices are for the cheapest colour of each piece on sale. Each gear list downloads the first time you open its slot. Weapons keep their stock optic, barrel and underbarrel until you add your own; max spec leaves attachments to you.</p>`;
 
     view.querySelector('#name').addEventListener('input', (e) => { st.name = e.target.value; });
     view.querySelector('#save').addEventListener('click', () => {
@@ -156,6 +168,7 @@ export async function fpsBuilder(view, savedId) {
       location.hash = '#/loadouts/fps';
     });
     view.querySelectorAll('[data-slot]').forEach((b) => b.addEventListener('click', () => pick(SLOTS.find((s) => s.id === b.dataset.slot))));
+    view.querySelectorAll('[data-att]').forEach((b) => b.addEventListener('click', () => { const [sid, mid] = b.dataset.att.split('|'); pickAtt(sid, mid); }));
     view.querySelectorAll('[data-src]').forEach((el) => {
       wikiSources(el.dataset.src, el.dataset.bp).then((src) => { if (el.isConnected) el.innerHTML = sourcesHtml(src); },
         () => { if (el.isConnected) el.innerHTML = '<div class="meta">Could not load sources.</div>'; });
@@ -217,6 +230,43 @@ export async function fpsBuilder(view, savedId) {
     document.body.appendChild(wrap);
     render();
     pool(slot).then((l) => { if (wrap.isConnected) render(l); }, (e) => { if (wrap.isConnected) render(null, e.message); });
+  };
+
+  // Attachment picker for one mount on one weapon.
+  const pickAtt = (slotId, mountId) => {
+    const weapon = st.picks[slotId], mount = weapon?.mounts.find((m) => m.id === mountId);
+    if (!mount) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'sheet-wrap';
+    const close = () => { wrap.remove(); removeEventListener('hashchange', close); };
+    addEventListener('hashchange', close);
+    const render = (list, err) => {
+      const cur = weapon.att?.[mountId];
+      const rows = (list || []).filter((a) => attFits(mount, a)).sort((a, b) => (a.price || Infinity) - (b.price || Infinity) || a.name.localeCompare(b.name));
+      wrap.innerHTML = `<div class="sheet" role="dialog" aria-label="Choose ${esc(mount.label)}">
+        <div class="sheet-head"><h3>${esc(mount.label)} <span class="muted" style="font-weight:400">· ${esc(weapon.name)}</span></h3><button class="icon-btn" id="x" aria-label="Close">✕</button></div>
+        ${cur ? '<div class="controls" style="margin:0 0 8px"><button class="btn ghost" id="clear">Back to stock</button></div>' : ''}
+        <div class="list">${err ? `<div class="error">${esc(err)}</div>` : !list ? loading('Loading attachments…') : rows.length ? rows.map((a) => `
+          <button class="row${a.key === cur?.key ? ' sel' : ''}" data-key="${esc(a.key)}">
+            <div class="main">
+              <div class="title">${esc(a.name)}</div>
+              <div class="meta">S${a.size}${a.maker ? ' · ' + esc(a.maker) : ''}</div>
+              <div class="meta wrap">${esc(a.desc)}</div>
+            </div>
+            <div class="side"><div class="big">${a.price ? price(a.price) : '<span class="muted">—</span>'}</div><div class="small">${esc(a.price ? a.terminal : a.blueprint ? 'craft · missions' : 'not in shops')}</div></div>
+          </button>`).join('') : empty('No attachments fit this mount.')}</div>
+      </div>`;
+      wrap.querySelector('#x').addEventListener('click', close);
+      wrap.querySelector('#clear')?.addEventListener('click', () => { delete weapon.att[mountId]; close(); draw(); });
+      wrap.querySelectorAll('[data-key]').forEach((b) => b.addEventListener('click', () => {
+        weapon.att = { ...(weapon.att || {}), [mountId]: rows.find((r) => r.key === b.dataset.key) };
+        close(); draw();
+      }));
+    };
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+    document.body.appendChild(wrap);
+    render();
+    attachmentItems().then((l) => { if (wrap.isConnected) render(l); }, (e) => { if (wrap.isConnected) render(null, e.message); });
   };
 
   draw();

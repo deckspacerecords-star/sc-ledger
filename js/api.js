@@ -293,15 +293,84 @@ const SITE_MISSIONS = [
 ];
 const QV_SUB = { Breaker: /Breaker|Rockcracker/, Logistics: /Logistics/, Extraction: /Extraction/ };
 
-/** Contracts that lead to each kind of hidden site: kind -> [{title, giver, systems, standing, legal, sub}]. */
-export function siteMissions() {
-  return cached('siteMissions', async () => {
+/** Every contract record in the game files (about 1,800, 19 requests). */
+function rawMissions() {
+  return cached('rawMissions', async () => {
     const q = 'missions?limit=100&page=';
     const first = await getJson(WIKI + q + 1);
     const pages = Math.min(first.meta?.last_page || 1, 30);
     const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => getJson(WIKI + q + (i + 2))));
+    return [first, ...rest].flatMap((b) => b.data || []);
+  });
+}
+
+const cleanTitle = (t) => String(t || '').replace(/\[(\w+)\]/g, '…').replace(/<[^>]+>/g, '').trim();
+const cleanStanding = (n) => (/PLACEHOLDER/.test(n || '') ? '' : n || '');
+
+/** Released contracts, with same-named variants from one giver folded together. */
+export function missionData() {
+  return cached('missionData', async () => {
+    const by = new Map();
+    for (const m of await rawMissions()) {
+      if (m.released === false || m.not_for_release || !m.title || /^\[[^\]]*\|/.test(m.title) || /PLACEHOLDER/.test(m.title)) continue;
+      const title = cleanTitle(m.title), giver = m.mission_giver || m.faction?.name || '';
+      const key = title + '|' + giver;
+      const o = by.get(key);
+      if (o) {
+        for (const s of m.star_systems || []) if (!o.systems.includes(s)) o.systems.push(s);
+        o.reward = Math.max(o.reward, m.reward_min || 0); o.blueprints ||= !!m.has_blueprints; o.combat ||= !!m.has_combat; o.hauling ||= !!m.has_hauling;
+        o.ids.push(m.uuid); o.variants++;
+        // Open the variant with the most to show: blueprints first, then pay.
+        const score = (m.has_blueprints ? 1e12 : 0) + (m.reward_min || 0);
+        if (score > o.score) { o.score = score; o.id = m.uuid; o.standing = cleanStanding(m.min_standing_name) || o.standing; }
+        continue;
+      }
+      by.set(key, {
+        id: m.uuid, ids: [m.uuid], title, giver, systems: [...(m.star_systems || [])], standing: cleanStanding(m.min_standing_name), reward: m.reward_min || 0,
+        legal: !m.illegal, combat: !!m.has_combat, hauling: !!m.has_hauling, blueprints: !!m.has_blueprints, once: !!m.once_only, variants: 1,
+        score: (m.has_blueprints ? 1e12 : 0) + (m.reward_min || 0),
+      });
+    }
+    const missions = [...by.values()].sort((a, b) => a.title.localeCompare(b.title));
+    for (const m of missions) m.systems.sort();
+    const byId = new Map();
+    for (const m of missions) for (const id of m.ids) byId.set(id, m);
+    return { missions, byId, givers: [...new Set(missions.map((m) => m.giver).filter(Boolean))].sort() };
+  });
+}
+
+/** Full record for one contract: briefing, blueprints, rewards, prerequisites and where it is offered. */
+export function missionDetail(id) {
+  return cached('mission:' + id, async () => {
+    let m;
+    try { m = (await getJson(WIKI + 'missions/' + encodeURIComponent(id))).data; } catch { return null; }
+    if (!m) return null;
+    const text = String(m.description || '').replace(/<[^>]+>/g, '').replace(/\[(\w+)(\|\w+)?\]/g, '…').replace(/\\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    const ships = new Set();
+    for (const s of m.combat?.spawns || []) if (!/all/i.test(s.group_name || '')) for (const sh of s.ships || []) ships.add(sh.name);
+    const total = m.combat?.summary?.total;
+    const rep = (m.reputation_gained || [])[0];
+    const offered = [...new Set((m.starmap_locations || []).filter((g) => g.purpose === 'availability').flatMap((g) => g.locations || [])
+      .filter((l) => l.name && !/PLACEHOLDER|UNINITIALIZED/.test(l.name) && !/Star$|SolarSystem|Asteroid/.test(l.type || '')).map((l) => l.name))].sort();
+    return {
+      title: cleanTitle(m.title), giver: m.mission_giver || m.faction?.name || '', type: m.mission_type || '', systems: m.star_systems || [],
+      legal: !m.illegal, once: !!m.once_only, shareable: !!m.shareable, hauling: !!m.has_hauling, combat: !!m.has_combat,
+      reward: m.reward_min || 0, standing: cleanStanding(m.min_standing_name), maxStanding: cleanStanding(m.max_standing_name),
+      enemies: total ? (total.min === total.max ? String(total.max) : `${total.min}–${total.max}`) : (m.enemy_count_max ? `${m.enemy_count_min || 1}–${m.enemy_count_max}` : ''),
+      rep: rep?.amount || m.reputation_amount || 0, repWith: rep?.faction || '',
+      blueprints: (m.blueprints || []).map((p) => ({ chance: Math.round(p.drop_chance_percent ?? (p.drop_chance || 0) * 100), items: (p.items || []).map((i) => i.name).filter(Boolean) })).filter((p) => p.items.length),
+      items: (m.reward_items || []).map((i) => ({ name: i.name, amount: i.amount || 1 })).filter((i) => i.name),
+      prereqs: [...new Map((m.prerequisite_groups || []).flatMap((g) => g.missions || []).map((p) => [p.uuid, { id: p.uuid, title: cleanTitle(p.title), type: p.mission_type || '' }])).values()],
+      offered, enemyShips: [...ships].sort(), text: /[a-z]{4}/i.test(text) ? text : '', cooldown: m.cooldown_label && !/^1 seconds?$/.test(m.cooldown_label) ? m.cooldown_label : '', minutes: m.time_to_complete_minutes || 0,
+    };
+  });
+}
+
+/** Contracts that lead to each kind of hidden site: kind -> [{title, giver, systems, standing, legal, sub}]. */
+export function siteMissions() {
+  return cached('siteMissions', async () => {
     const out = {};
-    for (const m of [first, ...rest].flatMap((b) => b.data || [])) {
+    for (const m of await rawMissions()) {
       if (m.released === false || m.not_for_release || !m.title || /^\[[^\]]*\|/.test(m.title)) continue;
       const title = m.title.replace(/\[(\w+)\]/g, '…');
       const text = [m.title, m.debug_name, m.description].join(' ');

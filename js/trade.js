@@ -1,9 +1,12 @@
+import { star } from './favs.js';
 import { commodityData } from './api.js';
 import { esc, num, price, compact, age, debounce, store, SYSTEMS, chips, empty } from './util.js';
 
 const inSys = (r, sys) => sys === 'All' || r.sys === sys;
 
 // ---------- Commodity list ----------
+
+const tradeNav = (on) => `<div class="chips">${[['Prices', '#/trade'], ['Routes', '#/routes']].map(([t, h]) => `<a class="chip${t === on ? ' on' : ''}" href="${h}">${t}</a>`).join('')}</div>`;
 
 export async function tradeList(view) {
   const { commodities } = await commodityData();
@@ -13,6 +16,7 @@ export async function tradeList(view) {
   view.innerHTML = `
     <h1>Commodities</h1>
     <p class="sub">${commodities.length} commodities with live terminal prices, in aUEC per SCU.</p>
+    ${tradeNav('Prices')}
     <div class="controls">
       <input type="search" id="q" placeholder="Search commodities" value="${esc(st.q)}" autocomplete="off">
       <select id="kind" aria-label="Kind">${kinds.map((k) => `<option${k === st.kind ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>
@@ -64,7 +68,7 @@ export async function tradeDetail(view, id) {
     const rows = st.side === 'Buy' ? buys : sells;
     view.innerHTML = `
       <a class="back" href="#/trade">‹ Commodities</a>
-      <h1>${esc(c.name)} ${c.illegal ? '<span class="tag warn">Illegal</span>' : ''}</h1>
+      <h1>${esc(c.name)} ${c.illegal ? '<span class="tag warn">Illegal</span>' : ''} ${star('commodity', c.id)}</h1>
       <p class="sub">${esc(c.code || '')} · ${esc(c.kind)}</p>
       ${chips(SYSTEMS, st.sys, 'data-sys')}
       <div class="stats">
@@ -97,6 +101,7 @@ export async function routes(view) {
   view.innerHTML = `
     <h1>Trade routes</h1>
     <p class="sub">Most profitable buy-low, sell-high runs for your hold and wallet, from current terminal prices.</p>
+    ${tradeNav('Routes')}
     <div class="controls">
       <label class="field">Cargo (SCU)<input type="number" id="scu" min="1" inputmode="numeric" value="${Number(st.scu)}"></label>
       <label class="field">Budget (aUEC)<input type="number" id="budget" min="0" step="1000" inputmode="numeric" value="${Number(st.budget)}"></label>

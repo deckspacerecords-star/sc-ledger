@@ -1,4 +1,5 @@
 import { vehicleData, itemData, hiddenSites, siteMissions, missionsForSite } from './api.js';
+import { star } from './favs.js';
 import { esc, num, price, compact, age, debounce, store, chips, empty, SYSTEMS } from './util.js';
 
 const img = (src, cls) => (src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="${cls}"></div>`);
@@ -68,7 +69,7 @@ export async function shipDetail(view, id) {
   view.innerHTML = `
     <a class="back" href="#/ships">‹ Ships</a>
     ${v.photo ? img(v.photo, 'hero') : ''}
-    <h1 style="margin-top:12px">${esc(v.fullName)}</h1>
+    <h1 style="margin-top:12px">${esc(v.fullName)} ${star('ship', v.id)}</h1>
     <p class="sub">${esc(v.maker)}${v.concept ? ' · concept, not yet flyable' : ''}${v.ground ? ' · ground vehicle' : ''}</p>
     <div class="stats">
       <div class="stat"><div class="k">Buy from</div><div class="v gold">${v.minBuy ? compact(v.minBuy) : '—'}</div><div class="d">${v.minBuy ? 'aUEC in-game' : 'Not sold in-game'}</div></div>
@@ -91,9 +92,10 @@ const itemsNav = (on) => `<div class="chips">${[['Shop prices', '#/items'], ['Hi
   .map(([t, h]) => `<a class="chip${t === on ? ' on' : ''}" href="${h}">${t}</a>`).join('')}</div>`;
 
 /** Places that stay off the starmap until a mission or a close fly-by reveals them. */
-export async function lootSites(view) {
+export async function lootSites(view, find) {
   const { sites, bodies, kinds, total } = await hiddenSites();
   const st = { body: null, ...store.get('loot', { q: '', sys: 'All', kind: 'All types' }) };
+  if (find) { st.q = find; st.sys = 'All'; st.kind = 'All types'; st.withMission = false; }
   st.body = null; // null = everywhere, '' = deep space, otherwise a planet or moon
   let missions = null, missionErr = '';
   const forSite = (s) => (missions ? missionsForSite(missions, s) : []);
@@ -106,7 +108,7 @@ export async function lootSites(view) {
     const close = () => { wrap.remove(); removeEventListener('hashchange', close); };
     addEventListener('hashchange', close);
     wrap.innerHTML = `<div class="sheet" role="dialog" aria-label="Missions for ${esc(s.name)}">
-      <div class="sheet-head"><h3>${esc(s.name)}</h3><button class="icon-btn" id="x" aria-label="Close">✕</button></div>
+      <div class="sheet-head"><h3>${esc(s.name)} ${star('site', [s.name, s.parent, s.sys].join('|'), { name: s.name, kind: s.kind, sys: s.sys, parent: s.parent })}</h3><button class="icon-btn" id="x" aria-label="Close">✕</button></div>
       <div class="list">
         <p class="sub" style="margin:0 0 10px">${esc([s.kind, s.sys, s.parent !== s.sys ? s.parent : ''].filter(Boolean).join(' · '))}</p>
         ${list.length ? `<p class="note" style="margin:0 0 10px">Accept one of these in the Contracts app on your mobiGlas. It marks one ${esc(s.kind.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()))} on your map; the game picks which one when you accept, so you may need to take it more than once to get this exact site.</p>
@@ -246,7 +248,7 @@ export async function itemDetail(view, id) {
   const sells = it.rows.filter((r) => r.price_sell > 0).sort((a, b) => b.price_sell - a.price_sell);
   view.innerHTML = `
     <a class="back" href="#/items">‹ Items</a>
-    <h1>${esc(it.name)}</h1>
+    <h1>${esc(it.name)} ${star('item', it.id)}</h1>
     <p class="sub">${esc(it.section)} · ${esc(it.category)}</p>
     <div class="stats">
       <div class="stat"><div class="k">Cheapest</div><div class="v gold">${price(it.minBuy)}</div><div class="d">${esc(buys[0]?.terminal_name || '')}</div></div>

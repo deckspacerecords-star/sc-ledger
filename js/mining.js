@@ -1,3 +1,4 @@
+import { star } from './favs.js';
 import { miningData } from './api.js';
 import { esc, price, age, debounce, store, SYSTEMS, chips, empty } from './util.js';
 
@@ -85,7 +86,7 @@ async function oreDetail(view, id) {
     };
     view.innerHTML = `
       <a class="back" href="#/mining">‹ Mining</a>
-      <h1>${esc(o.name)}</h1>
+      <h1>${esc(o.name)} ${star('ore', o.id)}</h1>
       <p class="sub">${esc(o.rawName)}${o.kind ? ' · ' + esc(o.kind) : ''}</p>
       ${chips(SYSTEMS, st.sys, 'data-sys')}
       <div class="stats">

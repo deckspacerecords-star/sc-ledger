@@ -171,3 +171,14 @@ a.row:active, button.row:active { background: var(--panel-2); }
 .sheet .chips, .sheet .controls { flex: none; }
 .slot.att { margin-left: 18px; width: calc(100% - 18px); padding: 8px 12px; background: var(--panel-2); }
 .slot.att .title { font-size: 14px; }
+
+/* favourites and missions */
+.star { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; padding: 2px 6px; cursor: pointer; vertical-align: -2px; }
+.star.on { color: var(--gold); }
+.favrow { display: flex; align-items: stretch; gap: 4px; }
+.favrow .row { flex: 1; min-width: 0; }
+.favrow .star { flex: none; padding: 0 8px; }
+.gold { color: var(--gold); }
+.briefing { white-space: pre-wrap; color: var(--muted); font-size: 13.5px; line-height: 1.5; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
+.count { color: var(--muted); font-size: 12px; margin: 0 2px 6px; }
+.tabs a { font-size: 10.5px; }

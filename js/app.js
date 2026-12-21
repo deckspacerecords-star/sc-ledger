@@ -6,6 +6,8 @@ import { shipList, shipDetail, itemList, itemDetail, lootSites } from './catalog
 import { loadoutHome, loadoutBuilder } from './loadouts.js';
 import { mining } from './mining.js';
 import { fpsBuilder } from './fps.js';
+import { home, favs } from './favs.js';
+import { missionList, missionPage } from './missions.js';
 
 const view = document.getElementById('view');
 const statusText = document.getElementById('status-text');
@@ -14,11 +16,13 @@ let version = '';
 let token = 0;
 
 const ROUTES = {
+  home: (v) => home(v),
+  missions: (v, id) => (id ? missionPage(v, id) : missionList(v)),
   trade: (v, id) => (id ? tradeDetail(v, id) : tradeList(v)),
   routes: (v) => routes(v),
   mining: (v, id, sub) => mining(v, id, sub),
   ships: (v, id) => (id ? shipDetail(v, id) : shipList(v)),
-  items: (v, id) => (id === 'loot' ? lootSites(v) : id ? itemDetail(v, id) : itemList(v)),
+  items: (v, id, sub) => (id === 'loot' ? lootSites(v, sub) : id ? itemDetail(v, id) : itemList(v)),
   loadouts: (v, id, sub) => (id === 'fps' ? fpsBuilder(v, sub) : id ? loadoutBuilder(v, id, sub) : loadoutHome(v)),
 };
 
@@ -32,10 +36,10 @@ function showStatus() {
 async function render() {
   const [, tab = 'trade', id, sub] = location.hash.split('/').map(decodeURIComponent);
   const handler = ROUTES[tab] || ROUTES.trade;
-  document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (ROUTES[tab] ? tab : 'trade')));
+  document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (tab === 'routes' ? 'trade' : ROUTES[tab] ? tab : 'trade')));
   const mine = ++token;
   delete view.dataset.builder;
-  view.innerHTML = loading(tab === 'items' ? (id === 'loot' ? 'Loading map locations…' : 'Loading item prices (large download)…') : undefined);
+  view.innerHTML = loading(tab === 'items' ? (id === 'loot' ? 'Loading map locations…' : 'Loading item prices (large download)…') : tab === 'missions' ? 'Loading missions…' : undefined);
   scrollTo(0, 0);
   // Views render into a detached node so a slow load can't overwrite a newer page.
   const stage = document.createElement('main');
@@ -62,5 +66,5 @@ refreshBtn.addEventListener('click', async () => {
 addEventListener('hashchange', render);
 setInterval(showStatus, 30000);
 gameVersion().then((v) => { version = v; showStatus(); });
-if (!location.hash) history.replaceState(null, '', '#/trade');
+if (!location.hash) history.replaceState(null, '', favs.any() ? '#/home' : '#/trade');
 render();

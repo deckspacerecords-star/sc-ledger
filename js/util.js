@@ -60,21 +60,21 @@ export async function pack(obj) {
 
 /** Text from a link is untrusted: cap its size and strip anything that could become markup. */
 const clean = (v, depth = 0) => {
-  if (depth > 8) return null;
+  if (depth > 12) return null;
   if (typeof v === 'string') return v.replace(/[<>]/g, '').slice(0, 300);
   if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
   if (typeof v === 'boolean' || v == null) return v;
-  if (Array.isArray(v)) return v.slice(0, 60).map((x) => clean(x, depth + 1));
-  if (typeof v === 'object') return Object.fromEntries(Object.entries(v).slice(0, 80).map(([k, x]) => [String(k).replace(/[<>"'&]/g, '').slice(0, 80), clean(x, depth + 1)]));
+  if (Array.isArray(v)) return v.slice(0, 200).map((x) => clean(x, depth + 1));
+  if (typeof v === 'object') return Object.fromEntries(Object.entries(v).slice(0, 200).map(([k, x]) => [String(k).replace(/[<>"'&]/g, '').slice(0, 80), clean(x, depth + 1)]));
   return null;
 };
 
-export async function unpack(str) {
-  if (!str || str.length > 60000) throw new Error('bad link');
+export async function unpack(str, big) {
+  if (!str || str.length > (big ? 600000 : 60000)) throw new Error('bad link');
   let bytes = unb64(str.slice(1));
   if (str[0] === 'z') bytes = await pipe(bytes, new DecompressionStream('deflate-raw'));
   else if (str[0] !== 'j') throw new Error('bad link');
-  if (bytes.length > 200000) throw new Error('bad link');
+  if (bytes.length > (big ? 3000000 : 200000)) throw new Error('bad link');
   const obj = clean(JSON.parse(new TextDecoder().decode(bytes)));
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('bad link');
   return obj;

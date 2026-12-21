@@ -93,6 +93,7 @@ export async function loadoutHome(view) {
     <p class="sub">Pick a ship to see its stock components, swap in anything that fits, and get a priced shopping list.</p>
     <div class="chips"><a class="chip on" href="#/loadouts">Ships</a><a class="chip" href="#/loadouts/fps">FPS gear</a></div>
     <div id="saved"></div>
+    <p class="note" style="margin:8px 0 0"><a href="#/loadouts/move">Move or back up loadouts ›</a></p>
     <h2>Start from a ship</h2>
     <div class="controls"><input type="search" id="q" placeholder="Search ${ships.length} flyable ships" autocomplete="off"></div>
     <div class="list" id="list"></div>`;

@@ -5,7 +5,7 @@
 const SHELL = 'scl-shell-v1';
 const DATA = 'scl-data-v1';
 const FILES = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-180.png',
-  ...['app', 'api', 'util', 'trade', 'catalog', 'mining', 'loadouts', 'fps', 'favs', 'missions', 'craft', 'compare', 'links'].map((f) => `js/${f}.js`)];
+  ...['app', 'api', 'util', 'trade', 'catalog', 'mining', 'loadouts', 'fps', 'favs', 'missions', 'craft', 'compare', 'links', 'move'].map((f) => `js/${f}.js`)];
 const API = ['api.uexcorp.space', 'api.star-citizen.wiki'];
 const PRICE_TTL = 15 * 60e3;        // live prices
 const STATIC_TTL = 12 * 3600e3;     // ship stats, blueprints, missions, locations

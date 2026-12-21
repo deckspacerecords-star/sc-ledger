@@ -1,6 +1,6 @@
 import { gearItems, attachmentItems, wikiSources } from './api.js';
 import { sourcesHtml } from './loadouts.js';
-import { esc, num, price, compact, debounce, store, loading, empty } from './util.js';
+import { esc, num, price, compact, debounce, store, loading, empty, pack, unpack, shareLink } from './util.js';
 
 const primary = (c) => (c.sub === 'Medium' || c.sub === 'Large') && c.stats.wtype;
 const SLOTS = [
@@ -32,8 +32,19 @@ const attFits = (m, a) => a.sub === m.sub && a.size >= m.min && a.size <= m.max 
 const withAtt = (c) => [c, ...Object.values(c.att || {})];
 
 export async function fpsBuilder(view, savedId) {
-  const existing = savedId ? saved().find((l) => l.id === savedId) : null;
-  const st = { id: existing?.id || null, name: existing?.name || '', picks: { ...(existing?.picks || {}) } };
+  // A link made with Share carries the whole kit after "s=".
+  const shared = savedId?.startsWith('s=') ? await unpack(savedId.slice(2)).catch(() => ({ bad: true })) : null;
+  const existing = shared ? null : savedId ? saved().find((l) => l.id === savedId) : null;
+  const st = { id: existing?.id || null, name: existing?.name || '', picks: { ...(existing?.picks || {}) }, shared: !!shared };
+  if (shared && !shared.bad && shared.p && typeof shared.p === 'object') {
+    st.name = String(shared.n || '').slice(0, 40);
+    for (const s of SLOTS) {
+      const c = shared.p[s.id];
+      if (!c || typeof c !== 'object' || !c.name) continue;
+      st.picks[s.id] = { ...c, stats: c.stats && typeof c.stats === 'object' ? c.stats : {}, mounts: Array.isArray(c.mounts) ? c.mounts.filter((m) => m && m.id) : [], att: c.att && typeof c.att === 'object' ? Object.fromEntries(Object.entries(c.att).filter(([, a]) => a && typeof a === 'object' && a.name)) : {} };
+    }
+  }
+  const badLink = shared && (shared.bad || !shared.p);
   let busy = '';
 
   const pool = (slot) => gearItems(slot.type).then((list) => list.filter((c) => !slot.fits || slot.fits(c)));
@@ -104,6 +115,7 @@ export async function fpsBuilder(view, savedId) {
         <div class="stat"><div class="k">Armor</div><div class="v">${t.dr.length ? avgDr + '%' : '—'}</div><div class="d">avg damage reduction</div></div>
         <div class="stat"><div class="k">Carry</div><div class="v">${t.carry ? compact(t.carry) : '—'}</div><div class="d">µSCU total</div></div>
       </div>
+      ${badLink ? '<p class="note bad" style="margin:0 0 8px">That share link could not be read.</p>' : st.shared ? '<p class="note" style="margin:0 0 8px;color:var(--gold)">Shared loadout. Prices are from when it was shared. Tap Save to keep it on this device.</p>' : ''}
       <div class="namebar">
         <input type="text" id="name" maxlength="40" placeholder="Name this loadout" value="${esc(st.name)}">
         <button class="btn" id="save" ${t.filled ? '' : 'disabled'}>${st.id ? 'Update' : 'Save'}</button>
@@ -112,6 +124,7 @@ export async function fpsBuilder(view, savedId) {
         <button class="btn" id="max" ${busy ? 'disabled' : ''}>${busy ? 'Loading gear…' : 'Max spec'}</button>
         <button class="btn ghost" id="maxshop" ${busy ? 'disabled' : ''}>Max spec, shops only</button>
         ${t.filled ? '<button class="btn ghost" id="reset">Clear all</button>' : ''}
+        ${t.filled ? '<button class="btn ghost" id="share">Share</button>' : ''}
         ${st.id ? '<button class="btn danger" id="delete">Delete</button>' : ''}
       </div>
       ${busy ? `<p class="note" style="margin:0 0 8px">${esc(busy)}</p>` : ''}
@@ -149,6 +162,7 @@ export async function fpsBuilder(view, savedId) {
     view.querySelector('#save').addEventListener('click', () => {
       const all = saved();
       st.id = st.id || Date.now().toString(36);
+      st.shared = false;
       st.name = st.name.trim() || 'FPS loadout';
       const rec = { id: st.id, name: st.name, picks: st.picks, cost: totals().cost, updated: Date.now() };
       const i = all.findIndex((l) => l.id === st.id);
@@ -162,6 +176,11 @@ export async function fpsBuilder(view, savedId) {
     view.querySelector('#max').addEventListener('click', () => maxSpec(false));
     view.querySelector('#maxshop').addEventListener('click', () => maxSpec(true));
     view.querySelector('#reset')?.addEventListener('click', () => { st.picks = {}; draw(); });
+    view.querySelector('#share')?.addEventListener('click', async () => {
+      const name = st.name.trim() || 'FPS loadout';
+      const data = await pack({ n: name, p: st.picks });
+      shareLink(view.querySelector('#share'), name, `${location.origin}${location.pathname}#/loadouts/fps/s=${data}`);
+    });
     view.querySelector('#delete')?.addEventListener('click', () => {
       if (!confirm(`Delete “${st.name}”?`)) return;
       store.set('fpsLoadouts', saved().filter((l) => l.id !== st.id));

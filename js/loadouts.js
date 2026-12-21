@@ -1,5 +1,5 @@
 import { vehicleData, wikiVehicle, wikiItems, wikiSources } from './api.js';
-import { esc, num, price, compact, debounce, store, loading, empty } from './util.js';
+import { esc, num, price, compact, debounce, store, loading, empty, pack, unpack, shareLink } from './util.js';
 
 // Component types shown in the builder, in display order.
 const TYPES = {
@@ -136,8 +136,16 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
   // Ship-specific parts carry required tags; they only fit mounts that offer every one of them.
   const fits = (s, c) => c.name === s.stock.name || (c.req || []).every((t) => s.tags.includes(t));
   const poolFor = (s) => (pools.get(poolKey(s)) || []).filter((c) => fits(s, c));
-  const existing = savedId ? saved().find((l) => l.id === savedId) : null;
-  const st = { id: existing?.id || null, name: existing?.name || '', swaps: { ...(existing?.swaps || {}) } };
+  // A link made with Share carries the whole build after "s=".
+  const shared = savedId?.startsWith('s=') ? await unpack(savedId.slice(2)).catch(() => ({ bad: true })) : null;
+  const existing = shared ? null : savedId ? saved().find((l) => l.id === savedId) : null;
+  const st = { id: existing?.id || null, name: existing?.name || '', swaps: { ...(existing?.swaps || {}) }, shared: !!shared };
+  if (shared && !shared.bad && shared.w && typeof shared.w === 'object') {
+    st.name = String(shared.n || '').slice(0, 40);
+    const ok = new Set(slots.map((s) => s.id));
+    for (const [k, c] of Object.entries(shared.w)) if (ok.has(k) && c && typeof c === 'object' && c.name) st.swaps[k] = c;
+  }
+  const badLink = shared && (shared.bad || !Object.keys(st.swaps).length && !shared.w);
   const pools = new Map(); // "type|sizes" -> candidates once loaded
   const poolKey = (s) => s.type + '|' + s.sizes.join(',');
   let alive = true;
@@ -205,6 +213,7 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
         <div class="stat"><div class="k">Quantum</div><div class="v" style="font-size:16px">${esc(t.qd || dash)}</div><div class="d">drive speed</div></div>
         <div class="stat"><div class="k">Upgrade cost</div><div class="v gold">${t.cost ? compact(t.cost) : '0'}</div><div class="d">${changed.length} change${changed.length === 1 ? '' : 's'}${t.unpriced ? ` · ${t.unpriced} not in shops` : ''}</div></div>
       </div>
+      ${badLink ? '<p class="note bad" style="margin:0 0 8px">That share link could not be read, so this is the stock loadout.</p>' : st.shared ? '<p class="note" style="margin:0 0 8px;color:var(--gold)">Shared loadout. Prices are from when it was shared. Tap Save to keep it on this device.</p>' : ''}
       <div class="namebar">
         <input type="text" id="name" maxlength="40" placeholder="Name this loadout" value="${esc(st.name)}">
         <button class="btn" id="save">${st.id ? 'Update' : 'Save'}</button>
@@ -213,6 +222,7 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
         <button class="btn" id="max" ${pending ? 'disabled' : ''}>${pending ? 'Loading parts…' : 'Max spec'}</button>
         <button class="btn ghost" id="maxshop" ${pending ? 'disabled' : ''}>Max spec, shops only</button>
         ${changed.length ? '<button class="btn ghost" id="reset">Reset to stock</button>' : ''}
+        ${changed.length ? '<button class="btn ghost" id="share">Share</button>' : ''}
         ${st.id ? '<button class="btn danger" id="delete">Delete</button>' : ''}
       </div>
       ${groups.length ? groups.map(([title, list]) => `<h2>${title}</h2><div class="list">${list.map((s) => {
@@ -242,6 +252,7 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
     view.querySelector('#save').addEventListener('click', () => {
       const list = saved();
       st.id = st.id || Date.now().toString(36);
+      st.shared = false;
       st.name = st.name.trim() || `${v.name} build`;
       const rec = { id: st.id, vehicleId: v.id, ship: v.fullName, name: st.name, swaps: st.swaps, cost: totals().cost, updated: Date.now() };
       const i = list.findIndex((l) => l.id === st.id);
@@ -258,6 +269,11 @@ export async function loadoutBuilder(view, vehicleId, savedId) {
         () => { if (el.isConnected) el.innerHTML = '<div class="meta">Could not load sources.</div>'; });
     });
     view.querySelector('#reset')?.addEventListener('click', () => { st.swaps = {}; draw(); });
+    view.querySelector('#share')?.addEventListener('click', async (e) => {
+      const name = st.name.trim() || `${v.name} build`;
+      const data = await pack({ n: name, w: st.swaps });
+      shareLink(e.currentTarget || view.querySelector('#share'), `${name} · ${v.fullName}`, `${location.origin}${location.pathname}#/loadouts/${v.id}/s=${data}`);
+    });
     view.querySelector('#delete')?.addEventListener('click', () => {
       if (!confirm(`Delete “${st.name}”?`)) return;
       store.set('loadouts', saved().filter((l) => l.id !== st.id));

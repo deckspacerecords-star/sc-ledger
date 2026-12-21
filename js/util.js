@@ -44,3 +44,51 @@ export function chips(values, current, attr = 'data-chip') {
 
 export const loading = (msg = 'Loading live data…') => `<div class="loading">${esc(msg)}</div>`;
 export const empty = (msg) => `<div class="empty">${esc(msg)}</div>`;
+
+// ---------- Share links ----------
+// A loadout travels inside the link itself: JSON, compressed where the browser can, as URL-safe base64.
+
+const b64 = (bytes) => { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const unb64 = (str) => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+
+export async function pack(obj) {
+  const raw = new TextEncoder().encode(JSON.stringify(obj));
+  if (typeof CompressionStream === 'function') { try { return 'z' + b64(await pipe(raw, new CompressionStream('deflate-raw'))); } catch { /* fall through */ } }
+  return 'j' + b64(raw);
+}
+
+/** Text from a link is untrusted: cap its size and strip anything that could become markup. */
+const clean = (v, depth = 0) => {
+  if (depth > 8) return null;
+  if (typeof v === 'string') return v.replace(/[<>]/g, '').slice(0, 300);
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (typeof v === 'boolean' || v == null) return v;
+  if (Array.isArray(v)) return v.slice(0, 60).map((x) => clean(x, depth + 1));
+  if (typeof v === 'object') return Object.fromEntries(Object.entries(v).slice(0, 80).map(([k, x]) => [String(k).replace(/[<>"'&]/g, '').slice(0, 80), clean(x, depth + 1)]));
+  return null;
+};
+
+export async function unpack(str) {
+  if (!str || str.length > 60000) throw new Error('bad link');
+  let bytes = unb64(str.slice(1));
+  if (str[0] === 'z') bytes = await pipe(bytes, new DecompressionStream('deflate-raw'));
+  else if (str[0] !== 'j') throw new Error('bad link');
+  if (bytes.length > 200000) throw new Error('bad link');
+  const obj = clean(JSON.parse(new TextDecoder().decode(bytes)));
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('bad link');
+  return obj;
+}
+
+/** Hand a link to the phone's share sheet, or copy it. Reports what happened on the button. */
+export async function shareLink(btn, title, url) {
+  const done = (t) => { const old = btn.textContent; btn.textContent = t; setTimeout(() => { if (btn.isConnected) btn.textContent = old; }, 1800); };
+  try {
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title, url }); return; }
+    await navigator.clipboard.writeText(url);
+    done('Link copied ✓');
+  } catch (e) {
+    if (e?.name === 'AbortError') return; // share sheet dismissed
+    prompt('Copy this link to share the loadout:', url);
+  }
+}

@@ -240,10 +240,17 @@ export async function fpsBuilder(view, savedId) {
     view.querySelector('#max').addEventListener('click', () => maxSpec(false));
     view.querySelector('#maxshop').addEventListener('click', () => maxSpec(true));
     view.querySelector('#reset')?.addEventListener('click', () => { st.picks = {}; st.extras = {}; draw(); });
-    view.querySelector('#share')?.addEventListener('click', async () => {
+    const shareUrl = async () => {
       const name = st.name.trim() || 'FPS loadout';
-      const data = await pack({ n: name, p: st.picks, x: st.extras });
-      shareLink(view.querySelector('#share'), name, `${location.origin}${location.pathname}#/loadouts/fps/s=${data}`);
+      return { title: name, url: `${location.origin}${location.pathname}#/loadouts/fps/s=${await pack({ n: name, p: st.picks, x: st.extras })}` };
+    };
+    // The link is built ahead of the tap: an iPhone only opens its share sheet straight from a tap, not after a wait.
+    let ready = null, gen = 0;
+    const prep = () => { const g = ++gen; ready = null; shareUrl().then((r) => { if (g === gen) ready = r; }, () => {}); };
+    if (view.querySelector('#share')) { prep(); view.querySelector('#name').addEventListener('input', prep); }
+    view.querySelector('#share')?.addEventListener('click', async () => {
+      const r = ready || await shareUrl();
+      shareLink(view.querySelector('#share'), r.title, r.url);
     });
     view.querySelector('#delete')?.addEventListener('click', () => {
       if (!confirm(`Delete “${st.name}”?`)) return;

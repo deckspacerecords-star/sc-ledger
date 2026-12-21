@@ -1,6 +1,6 @@
 import { clearCache, gameVersion } from './api.js';
 import * as api from './api.js';
-import { esc, loading } from './util.js';
+import { esc, loading, offlineState, offlineNote } from './util.js';
 import { tradeList, tradeDetail, routes } from './trade.js';
 import { shipList, shipDetail, itemList, itemDetail, lootSites, itemsNav } from './catalog.js';
 import { loadoutHome, loadoutBuilder } from './loadouts.js';
@@ -55,6 +55,7 @@ async function render() {
     if (mine !== token) return;
     view.replaceChildren();
     await handler(view, id, sub); // data is cached now; bind the real node
+    if (mine === token && tab === 'home') view.insertAdjacentHTML('beforeend', offlineNote());
   } catch (e) {
     if (mine !== token) return;
     view.innerHTML = `<div class="error">${esc(e.message || 'Something went wrong.')}<div class="btn-row" style="justify-content:center"><button class="btn ghost" id="retry">Try again</button></div></div>`;
@@ -73,7 +74,16 @@ refreshBtn.addEventListener('click', async () => {
 addEventListener('hashchange', render);
 addEventListener('online', () => { showStatus(); });
 addEventListener('offline', showStatus);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+const markOffline = () => {
+  document.documentElement.dataset.offline = offlineState();
+  const n = document.querySelector('#offnote');
+  if (n) n.outerHTML = offlineNote();
+};
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', markOffline);
+}
+markOffline();
 setInterval(showStatus, 30000);
 gameVersion().then((v) => { version = v; showStatus(); });
 if (!location.hash) history.replaceState(null, '', favs.any() ? '#/home' : '#/trade');

@@ -82,13 +82,32 @@ export async function unpack(str, big) {
 
 /** Hand a link to the phone's share sheet, or copy it. Reports what happened on the button. */
 export async function shareLink(btn, title, url) {
-  const done = (t) => { const old = btn.textContent; btn.textContent = t; setTimeout(() => { if (btn.isConnected) btn.textContent = old; }, 1800); };
-  try {
-    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title, url }); return; }
-    await navigator.clipboard.writeText(url);
-    done('Link copied ✓');
-  } catch (e) {
-    if (e?.name === 'AbortError') return; // share sheet dismissed
-    prompt('Copy this link to share the loadout:', url);
+  const done = (t) => { const old = btn.dataset.label || btn.textContent; btn.dataset.label = old; btn.textContent = t; setTimeout(() => { if (btn.isConnected) btn.textContent = old; }, 1800); };
+  // Phones and tablets: the system share sheet (Messages, Discord, AirDrop, Copy).
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+    try { await navigator.share({ title, url }); return; } catch (e) { if (e?.name === 'AbortError') return; /* sheet refused: copy instead */ }
   }
+  try { await navigator.clipboard.writeText(url); done('Link copied ✓'); return; } catch { /* older browser or no permission */ }
+  // Last resort: a hidden field and the old copy command, then a box to copy from by hand.
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = url; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, url.length);
+    const ok = document.execCommand('copy'); ta.remove();
+    if (ok) { done('Link copied ✓'); return; }
+  } catch { /* fall through */ }
+  prompt('Copy this link to share the loadout:', url);
+}
+
+/** Whether this device has the app saved for offline use. */
+export function offlineState() {
+  if (!('serviceWorker' in navigator)) return 'unsupported';
+  return navigator.serviceWorker.controller ? 'ready' : 'pending';
+}
+export function offlineNote() {
+  const s = offlineState();
+  const text = s === 'ready' ? 'Offline mode is on. Pages and prices you have opened on this device will load without a connection.'
+    : s === 'pending' ? 'Offline mode is being set up. Close and reopen the app once while online to finish.'
+      : 'Offline mode is not available in this browser.';
+  return `<p class="note" id="offnote" data-state="${s}">${s === 'ready' ? '● ' : '○ '}${text}</p>`;
 }

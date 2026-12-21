@@ -6,6 +6,9 @@ const WIKI = 'https://api.star-citizen.wiki/api/v2/';
 
 const memo = new Map();
 export let lastFetch = 0;
+/** True while the newest answer came from the saved offline copy because the network failed. */
+export let offline = false;
+let force = false;
 
 function cached(key, fn) {
   if (!memo.has(key)) {
@@ -16,11 +19,15 @@ function cached(key, fn) {
 }
 
 /** Drop everything so the next view render refetches live prices. */
-export function clearCache() { memo.clear(); }
+export function clearCache() { memo.clear(); force = true; setTimeout(() => { force = false; }, 30000); }
 
 async function getJson(url, opts) {
   let res;
-  try { res = await fetch(url, opts); } catch { throw new Error('Network error — check your connection.'); }
+  // 'reload' tells the offline worker to skip its saved copy (the Refresh button).
+  try { res = await fetch(url, force ? { ...opts, cache: 'reload' } : opts); } catch { throw new Error(navigator.onLine === false ? 'You are offline and this page has not been saved yet. Open it once while online.' : 'Network error — check your connection.'); }
+  offline = res.headers.get('x-sw-offline') === '1';
+  res.savedAt = Number(res.headers.get('x-sw-time')) || 0;
+  if (opts?.onTime) opts.onTime(res.savedAt || Date.now());
   const body = await res.json().catch(() => null);
   if (!res.ok) { const e = new Error(body?.message || `Request failed (${res.status})`); e.status = res.status; e.body = body; throw e; }
   return body;
@@ -29,9 +36,10 @@ async function getJson(url, opts) {
 /** UEX endpoint. Price endpoints skip the HTTP cache: UEX marks responses cacheable for a day. */
 export function uex(path, live = false) {
   return cached('uex:' + path, async () => {
-    const body = await getJson(UEX + path, live ? { cache: 'no-store' } : undefined);
+    let at = 0;
+    const body = await getJson(UEX + path, live ? { cache: 'no-store', onTime: (t) => { at = t; } } : undefined);
     if (body?.status !== 'ok') throw new Error(body?.message || 'UEX returned an error');
-    if (live) lastFetch = Date.now();
+    if (live) lastFetch = at;
     return body.data;
   });
 }

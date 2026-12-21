@@ -31,8 +31,11 @@ const ROUTES = {
 function showStatus() {
   const t = api.lastFetch;
   const mins = t ? Math.round((Date.now() - t) / 60000) : null;
-  const when = mins == null ? '' : mins < 1 ? 'updated just now' : `updated ${mins}m ago`;
-  statusText.textContent = [version && 'Live ' + version, when].filter(Boolean).join(' · ') || 'Loading…';
+  const ago = mins == null ? '' : mins < 1 ? 'just now' : mins < 90 ? `${mins}m ago` : mins < 2880 ? `${Math.round(mins / 60)}h ago` : `${Math.round(mins / 1440)}d ago`;
+  const off = api.offline || navigator.onLine === false;
+  statusText.textContent = off ? ['Offline', ago && 'prices from ' + ago].filter(Boolean).join(' · ')
+    : [version && 'Live ' + version, ago && 'updated ' + ago].filter(Boolean).join(' · ') || 'Loading…';
+  statusText.classList.toggle('off', off);
 }
 
 async function render() {
@@ -66,6 +69,9 @@ refreshBtn.addEventListener('click', async () => {
 });
 
 addEventListener('hashchange', render);
+addEventListener('online', () => { showStatus(); });
+addEventListener('offline', showStatus);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 setInterval(showStatus, 30000);
 gameVersion().then((v) => { version = v; showStatus(); });
 if (!location.hash) history.replaceState(null, '', favs.any() ? '#/home' : '#/trade');

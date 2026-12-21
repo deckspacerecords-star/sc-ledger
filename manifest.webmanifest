@@ -1,10 +1,16 @@
 {
   "name": "SC Ledger",
   "short_name": "SC Ledger",
-  "description": "Live Star Citizen prices, trade routes and ship loadouts.",
+  "description": "Star Citizen prices, trade routes, mining, missions, crafting and loadouts. Works offline with the last prices you loaded.",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#0a0f18",
   "theme_color": "#0a0f18",
-  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
 }

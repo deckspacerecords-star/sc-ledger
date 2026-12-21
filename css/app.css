@@ -194,3 +194,5 @@ a.row:active, button.row:active { background: var(--panel-2); }
 .cmp tr.grp th { color: var(--accent); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; padding-top: 14px; border-bottom-color: var(--accent); }
 .cmp td.best { color: var(--good); font-weight: 700; }
 .btn[disabled] { opacity: .4; }
+
+.status span.off { color: var(--gold); }

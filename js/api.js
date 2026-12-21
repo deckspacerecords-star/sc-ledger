@@ -270,7 +270,7 @@ export function wikiSources(uuid, blueprintUuid) {
           m.legal = r.data?.legality_label || '';
         }).catch(() => {})));
         out.craft = {
-          time: d.craft_time_label || '', byDefault: !!d.is_available_by_default, groups,
+          id: blueprintUuid, time: d.craft_time_label || '', byDefault: !!d.is_available_by_default, groups,
           ingredients: (d.ingredients || []).map((i) => ({ name: i.name, qty: i.quantity_scu != null ? `${Math.round(i.quantity_scu * 100) / 100} SCU` : i.quantity != null ? `×${i.quantity}` : '' })),
         };
       }).catch(() => {}));
@@ -409,7 +409,7 @@ export function missionDetail(id) {
       reward: m.reward_min || 0, standing: cleanStanding(m.min_standing_name), maxStanding: cleanStanding(m.max_standing_name),
       enemies: total ? (total.min === total.max ? String(total.max) : `${total.min}–${total.max}`) : (m.enemy_count_max ? `${m.enemy_count_min || 1}–${m.enemy_count_max}` : ''),
       rep: rep?.amount || m.reputation_amount || 0, repWith: rep?.faction || '',
-      blueprints: (m.blueprints || []).map((p) => ({ chance: Math.round(p.drop_chance_percent ?? (p.drop_chance || 0) * 100), items: (p.items || []).map((i) => i.name).filter(Boolean) })).filter((p) => p.items.length),
+      blueprints: (m.blueprints || []).map((p) => ({ chance: Math.round(p.drop_chance_percent ?? (p.drop_chance || 0) * 100), items: (p.items || []).filter((i) => i.name).map((i) => ({ name: i.name, bp: String(i.blueprint_link || '').split('/').pop() })) })).filter((p) => p.items.length),
       items: (m.reward_items || []).map((i) => ({ name: i.name, amount: i.amount || 1 })).filter((i) => i.name),
       prereqs: [...new Map((m.prerequisite_groups || []).flatMap((g) => g.missions || []).map((p) => [p.uuid, { id: p.uuid, title: cleanTitle(p.title), type: p.mission_type || '' }])).values()],
       offered, enemyShips: [...ships].sort(), text: /[a-z]{4}/i.test(text) ? text : '', cooldown: m.cooldown_label && !/^1 seconds?$/.test(m.cooldown_label) ? m.cooldown_label : '', minutes: m.time_to_complete_minutes || 0,

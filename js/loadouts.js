@@ -71,9 +71,10 @@ export function sourcesHtml(src) {
     for (const g of c.groups) {
       if (!g.missions.length) continue;
       parts.push(`<div class="src-h">Blueprint from missions${g.label ? ` · ${esc(g.label.toLowerCase())}` : ''}${g.chance != null && g.chance < 1 ? ` (${Math.round(g.chance * 100)}%)` : ''}</div>`
-        + `<div class="legs">${g.missions.map((m) => `<div class="leg"><span>${esc(m.title)}</span><span class="muted">${esc([m.giver, m.systems.join('/'), m.legal === 'Illegal' ? 'illegal' : ''].filter(Boolean).join(' · '))}</span></div>`).join('')}</div>`);
+        + `<div class="legs">${g.missions.map((m) => `<div class="leg"><a class="swap" href="#/missions/${esc(m.id)}">${esc(m.title)} ›</a><span class="muted">${esc([m.giver, m.systems.join('/'), m.legal === 'Illegal' ? 'illegal' : ''].filter(Boolean).join(' · '))}</span></div>`).join('')}</div>`);
     }
     if (!c.byDefault && !c.groups.some((g) => g.missions.length)) parts.push('<div class="meta wrap">No mission is recorded as awarding this blueprint.</div>');
+    if (c.id) parts.push(`<a class="swap" href="#/items/craft/${esc(c.id)}">Open crafting plan ›</a>`);
   }
   if (src.ships.length) parts.push(`<div class="src-h">Comes fitted on</div><div class="meta wrap">${src.ships.map(esc).join(', ')}</div>`);
   if (!parts.length) parts.push('<div class="meta wrap">No shop, blueprint, mission or stock ship is recorded for this part. It is most likely loot or an event or pledge reward.</div>');

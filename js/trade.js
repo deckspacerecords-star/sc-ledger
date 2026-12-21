@@ -1,3 +1,4 @@
+import { usedInCard, fill } from './links.js';
 import { star } from './favs.js';
 import { commodityData } from './api.js';
 import { esc, num, price, compact, age, debounce, store, SYSTEMS, chips, empty } from './util.js';
@@ -85,7 +86,9 @@ export async function tradeDetail(view, id) {
           <div class="side"><div class="big">${price(p)}</div><div class="small">${scu > 0 ? compact(scu) + ' SCU · ' : ''}${age(r.date_modified)} ago</div></div>
         </div>`;
       }).join('') : empty(st.side === 'Buy' ? 'No terminal sells this here.' : 'No terminal buys this here.')}</div>
-      <p class="note">${st.side === 'Buy' ? 'Where you can buy it, cheapest first. SCU is reported stock.' : 'Where you can sell it, highest price first. SCU is reported demand.'}</p>`;
+      <p class="note">${st.side === 'Buy' ? 'Where you can buy it, cheapest first. SCU is reported stock.' : 'Where you can sell it, highest price first. SCU is reported demand.'}</p>
+      <div id="xlinks"></div>`;
+    fill(view, '#xlinks', usedInCard(c.name));
     view.querySelectorAll('[data-sys]').forEach((b) => b.addEventListener('click', () => { st.sys = b.dataset.sys; store.set('sys', st.sys); draw(); }));
     view.querySelectorAll('[data-side]').forEach((b) => b.addEventListener('click', () => { st.side = b.dataset.side; draw(); }));
   };

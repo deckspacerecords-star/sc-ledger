@@ -1,3 +1,4 @@
+import { craftedCard, fill } from './links.js';
 import { vehicleData, itemData, hiddenSites, siteMissions, missionsForSite } from './api.js';
 import { star } from './favs.js';
 import { esc, num, price, compact, age, debounce, store, chips, empty, SYSTEMS } from './util.js';
@@ -119,7 +120,7 @@ export async function lootSites(view, find) {
         <p class="sub" style="margin:0 0 10px">${esc([s.kind, s.sys, s.parent !== s.sys ? s.parent : ''].filter(Boolean).join(' · '))}</p>
         ${list.length ? `<p class="note" style="margin:0 0 10px">Accept one of these in the Contracts app on your mobiGlas. It marks one ${esc(s.kind.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()))} on your map; the game picks which one when you accept, so you may need to take it more than once to get this exact site.</p>
         ${[...byGiver].map(([giver, ms]) => `<div class="src"><div class="src-h">${esc(giver || 'Open contract')}</div><div class="legs">${ms.map((m) => `<div class="leg">
-          <div><strong>${esc(m.title)}</strong></div>
+          <div><a class="swap" href="#/missions/${esc(m.id)}"><strong>${esc(m.title)}</strong> ›</a></div>
           <div class="meta wrap">${esc([m.systems.length ? 'Offered in ' + m.systems.join(', ') : 'Any system', m.standing ? 'needs rank ' + m.standing : 'no rank needed', m.legal ? '' : 'illegal', m.combat ? 'combat' : '', m.reward ? price(m.reward) + ' aUEC' : ''].filter(Boolean).join(' · '))}</div>
         </div>`).join('')}</div></div>`).join('')}`
     : `<p class="note" style="margin:0">${esc(missionErr ? 'Couldn\'t load missions: ' + missionErr : missions ? 'No contract in the game data sends you to this kind of site. ' + (s.kind === 'Contested zone' ? 'Contested zones sit inside Pyro\'s outlaw stations and need keycards rather than a mission.' : 'It has to be found by flying there and scanning.') : 'Missions are still loading. Close this and try again in a moment.')}</p>`}
@@ -262,5 +263,7 @@ export async function itemDetail(view, id) {
       <div class="stat"><div class="k">Shops</div><div class="v">${buys.length}</div><div class="d">stocking it</div></div>
     </div>
     <h2>Where to buy</h2><div class="list">${shopRows(buys, 'price_buy', 'No shop sells this right now.')}</div>
-    ${sells.length ? `<h2>Where to sell</h2><div class="list">${shopRows(sells, 'price_sell', '')}</div>` : ''}`;
+    ${sells.length ? `<h2>Where to sell</h2><div class="list">${shopRows(sells, 'price_sell', '')}</div>` : ''}
+    <div id="xlinks"></div>`;
+  fill(view, '#xlinks', craftedCard(it.name));
 }

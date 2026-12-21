@@ -1,3 +1,4 @@
+import { usedInCard, fill } from './links.js';
 import { star } from './favs.js';
 import { miningData } from './api.js';
 import { esc, price, age, debounce, store, SYSTEMS, chips, empty } from './util.js';
@@ -96,7 +97,10 @@ async function oreDetail(view, id) {
       </div>
       ${chips(['Refine at', 'Sell raw', ...(o.refined ? ['Sell refined'] : [])], st.tab, 'data-tab')}
       <div class="list">${list}</div>
-      <p class="note">${notes[st.tab]}</p>`;
+      <p class="note">${notes[st.tab]}</p>
+      ${o.refined ? `<div class="list"><a class="row" href="#/trade/${o.refined.id}"><div class="main"><div class="title">${esc(o.refined.name)} prices</div><div class="meta">Every terminal that buys or sells the refined material</div></div><div class="side"><div class="swap">›</div></div></a></div>` : ''}
+      <div id="xlinks"></div>`;
+    fill(view, '#xlinks', usedInCard(o.name));
     view.querySelectorAll('[data-sys]').forEach((b) => b.addEventListener('click', () => { st.sys = b.dataset.sys; store.set('sys', st.sys); draw(); }));
     view.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { st.tab = b.dataset.tab; draw(); }));
   };

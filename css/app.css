@@ -196,3 +196,7 @@ a.row:active, button.row:active { background: var(--panel-2); }
 .btn[disabled] { opacity: .4; }
 
 .status span.off { color: var(--gold); }
+
+/* cross-links */
+.swap { color: var(--accent); font-weight: 600; }
+.leg .swap { margin-top: 0; font-size: 13px; }

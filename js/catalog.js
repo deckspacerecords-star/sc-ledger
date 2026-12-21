@@ -1,4 +1,4 @@
-import { vehicleData, itemData, hiddenSites } from './api.js';
+import { vehicleData, itemData, hiddenSites, siteMissions, missionsForSite } from './api.js';
 import { esc, num, price, compact, age, debounce, store, chips, empty, SYSTEMS } from './util.js';
 
 const img = (src, cls) => (src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="${cls}"></div>`);
@@ -95,6 +95,31 @@ export async function lootSites(view) {
   const { sites, bodies, kinds, total } = await hiddenSites();
   const st = { body: null, ...store.get('loot', { q: '', sys: 'All', kind: 'All types' }) };
   st.body = null; // null = everywhere, '' = deep space, otherwise a planet or moon
+  let missions = null, missionErr = '';
+  const forSite = (s) => (missions ? missionsForSite(missions, s) : []);
+  const missionSheet = (s) => {
+    const list = forSite(s);
+    const byGiver = new Map();
+    for (const m of list) { if (!byGiver.has(m.giver)) byGiver.set(m.giver, []); byGiver.get(m.giver).push(m); }
+    const wrap = document.createElement('div');
+    wrap.className = 'sheet-wrap';
+    const close = () => { wrap.remove(); removeEventListener('hashchange', close); };
+    addEventListener('hashchange', close);
+    wrap.innerHTML = `<div class="sheet" role="dialog" aria-label="Missions for ${esc(s.name)}">
+      <div class="sheet-head"><h3>${esc(s.name)}</h3><button class="icon-btn" id="x" aria-label="Close">✕</button></div>
+      <div class="list">
+        <p class="sub" style="margin:0 0 10px">${esc([s.kind, s.sys, s.parent !== s.sys ? s.parent : ''].filter(Boolean).join(' · '))}</p>
+        ${list.length ? `<p class="note" style="margin:0 0 10px">Accept one of these in the Contracts app on your mobiGlas. It marks one ${esc(s.kind.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()))} on your map; the game picks which one when you accept, so you may need to take it more than once to get this exact site.</p>
+        ${[...byGiver].map(([giver, ms]) => `<div class="src"><div class="src-h">${esc(giver || 'Open contract')}</div><div class="legs">${ms.map((m) => `<div class="leg">
+          <div><strong>${esc(m.title)}</strong></div>
+          <div class="meta wrap">${esc([m.systems.length ? 'Offered in ' + m.systems.join(', ') : 'Any system', m.standing ? 'needs rank ' + m.standing : 'no rank needed', m.legal ? '' : 'illegal', m.combat ? 'combat' : '', m.reward ? price(m.reward) + ' aUEC' : ''].filter(Boolean).join(' · '))}</div>
+        </div>`).join('')}</div></div>`).join('')}`
+    : `<p class="note" style="margin:0">${esc(missionErr ? 'Couldn\'t load missions: ' + missionErr : missions ? 'No contract in the game data sends you to this kind of site. ' + (s.kind === 'Contested zone' ? 'Contested zones sit inside Pyro\'s outlaw stations and need keycards rather than a mission.' : 'It has to be found by flying there and scanning.') : 'Missions are still loading. Close this and try again in a moment.')}</p>`}
+      </div></div>`;
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+    wrap.querySelector('#x').addEventListener('click', close);
+    document.body.appendChild(wrap);
+  };
   if (!['All types', ...kinds].includes(st.kind)) st.kind = 'All types';
   view.innerHTML = `
     <h1>Hidden loot sites</h1>
@@ -105,10 +130,12 @@ export async function lootSites(view) {
       <select id="kind" aria-label="Type">${['All types', ...kinds].map((k) => `<option${k === st.kind ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>
     </div>
     <div id="sys"></div>
+    <div class="chips" id="mfilter"></div>
     <h2>System map</h2>
     <div id="map"></div>
     <div id="where"></div>
     <div class="list" id="list"></div>
+    <p class="note">Tap a site to see the contracts that put that kind of site on your map, and who offers them.</p>
     <p class="note">The map shows which planet or moon each site is on. The game's data has no surface coordinates for them, so fly to the body, then scan or follow a mission marker to find the exact spot.</p>
     <p class="note">Locations come from the game's own map data. It records where these sites are, not which crates spawn there, so treat each as a place to search for weapons, armor and components rather than a guaranteed drop.</p>`;
   const draw = () => {
@@ -138,27 +165,32 @@ export async function lootSites(view) {
     }));
     view.querySelector('#where').innerHTML = st.body != null ? `<div class="btn-row"><span class="tag blue" style="padding:6px 10px;font-size:13px">Showing ${esc(st.body || 'deep space')} · ${esc(st.bodySys)}</span><button class="btn ghost" id="allbodies" style="height:32px">Show all</button></div>` : '';
     view.querySelector('#allbodies')?.addEventListener('click', () => { st.body = null; draw(); });
-    const rows = inKind.filter((s) => (st.sys === 'All' || s.sys === st.sys) && (st.body == null || (s.body === st.body && s.sys === st.bodySys))
+    view.querySelector('#mfilter').innerHTML = `<button class="chip${st.withMission ? ' on' : ''}" id="mf">${missions ? 'Only sites a mission reveals' : missionErr ? 'Missions unavailable' : 'Loading missions…'}</button>`;
+    view.querySelector('#mf').addEventListener('click', () => { if (!missions) return; st.withMission = !st.withMission; draw(); });
+    const rows = inKind.filter((s) => (st.sys === 'All' || s.sys === st.sys) && (!st.withMission || !missions || forSite(s).length) && (st.body == null || (s.body === st.body && s.sys === st.bodySys))
       && (!q || s.name.toLowerCase().includes(q) || s.parent.toLowerCase().includes(q)));
     let last = '';
     view.querySelector('#list').innerHTML = rows.length ? rows.map((s) => {
       const head = [s.sys, s.parent !== s.sys ? s.parent : ''].filter(Boolean).join(' · ');
       const h = head !== last ? `<h2>${esc(head)}</h2>` : '';
       last = head;
-      return `${h}<div class="row static">
+      const nm = forSite(s).length;
+      return `${h}<button class="row" data-site="${rows.indexOf(s)}">
         <div class="main">
           <div class="title">${esc(s.name)}${s.count > 1 ? ` <span class="tag">×${s.count}</span>` : ''}</div>
           <div class="meta">${esc([s.kind, s.designation].filter(Boolean).join(' · '))}</div>
           ${s.desc ? `<div class="meta wrap">${esc(s.desc)}</div>` : ''}
         </div>
-        ${s.missions ? `<div class="side"><div class="big">${num(s.missions)}</div><div class="small">missions</div></div>` : ''}
-      </div>`;
+        <div class="side">${missions ? (nm ? `<div class="big">${nm}</div><div class="small">mission${nm > 1 ? 's' : ''} ›</div>` : '<div class="small">no mission ›</div>') : ''}</div>
+      </button>`;
     }).join('') : empty('No hidden sites match.');
-    store.set('loot', { q: st.q, sys: st.sys, kind: st.kind });
+    view.querySelectorAll('[data-site]').forEach((b) => b.addEventListener('click', () => missionSheet(rows[b.dataset.site])));
+    store.set('loot', { q: st.q, sys: st.sys, kind: st.kind, withMission: !!st.withMission });
   };
   view.querySelector('#q').addEventListener('input', debounce((e) => { st.q = e.target.value; draw(); }));
   view.querySelector('#kind').addEventListener('change', (e) => { st.kind = e.target.value; draw(); });
   draw();
+  siteMissions().then((m) => { missions = m; }, (e) => { missionErr = e.message; }).then(() => { if (view.querySelector('#mfilter')) draw(); });
 }
 
 export async function itemList(view) {

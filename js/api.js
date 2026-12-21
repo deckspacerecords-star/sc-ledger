@@ -282,6 +282,51 @@ const LOOT_KINDS = [
 ];
 const NOT_LOOT = /clinic|c l i n i c|hospital|medical|medstation|care center|orison general|jump point|placeholder|uninitialized|hangar|convention|exhibition|defensecon|vision center|admin center|area18 central|brushwood|hartmoore|^p\d/i;
 
+// Which contracts send you to each kind of hidden site. The game data has no
+// mission-to-site link, so these match on the contract's name and briefing.
+const SITE_MISSIONS = [
+  ['ASD research facility', /ASD|FacilityDelv|Onyx|Lazarus/],
+  ['Lazarus complex', /ASD|FacilityDelv|Onyx|Lazarus/],
+  ['Shuttered QV station', /\bQV\b|Rockcracker/],
+  ['Derelict outpost', /Derelict_?Outposts?|Derelict_Settlements?|_Derelicts_/i],
+  ['Mission site', /Glaciem|Keeger/],
+];
+const QV_SUB = { Breaker: /Breaker|Rockcracker/, Logistics: /Logistics/, Extraction: /Extraction/ };
+
+/** Contracts that lead to each kind of hidden site: kind -> [{title, giver, systems, standing, legal, sub}]. */
+export function siteMissions() {
+  return cached('siteMissions', async () => {
+    const q = 'missions?limit=100&page=';
+    const first = await getJson(WIKI + q + 1);
+    const pages = Math.min(first.meta?.last_page || 1, 30);
+    const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => getJson(WIKI + q + (i + 2))));
+    const out = {};
+    for (const m of [first, ...rest].flatMap((b) => b.data || [])) {
+      if (m.released === false || m.not_for_release || !m.title || /^\[[^\]]*\|/.test(m.title)) continue;
+      const title = m.title.replace(/\[(\w+)\]/g, '…');
+      const text = [m.title, m.debug_name, m.description].join(' ');
+      for (const [kind, re] of SITE_MISSIONS) {
+        if (!re.test(text)) continue;
+        const giver = m.mission_giver || m.faction?.name || '';
+        const list = (out[kind] ||= []);
+        const subs = kind === 'Shuttered QV station' ? Object.keys(QV_SUB).filter((k) => QV_SUB[k].test(text)) : [];
+        const old = list.find((x) => x.title === title && x.giver === giver);
+        if (old) { for (const sys of m.star_systems || []) if (!old.systems.includes(sys)) old.systems.push(sys); continue; }
+        const standing = /PLACEHOLDER/.test(m.min_standing_name || '') ? '' : m.min_standing_name || '';
+        list.push({ id: m.uuid, title, giver, systems: [...(m.star_systems || [])], standing, legal: !m.illegal, combat: !!m.has_combat, reward: m.reward_min || 0, subs });
+      }
+    }
+    for (const l of Object.values(out)) l.sort((a, b) => a.giver.localeCompare(b.giver) || a.title.localeCompare(b.title));
+    return out;
+  });
+}
+
+/** The contracts from siteMissions() that can lead to one site. */
+export function missionsForSite(all, site) {
+  const sub = Object.keys(QV_SUB).find((k) => site.name.includes(k));
+  return (all?.[site.kind] || []).filter((m) => (!m.systems.length || m.systems.includes(site.sys)) && (!sub || !m.subs.length || m.subs.includes(sub)));
+}
+
 /** Map locations flagged hidden on the starmap that are explorable sites, not clinics or asteroids. */
 export function hiddenSites() {
   return cached('hiddenSites', async () => {

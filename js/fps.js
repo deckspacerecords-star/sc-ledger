@@ -1,4 +1,4 @@
-import { gearItems, attachmentItems, magazineItems, magazineFor, wikiSources } from './api.js';
+import { gearItems, attachmentItems, magazineItems, magazineFor, consumableItems, wikiSources } from './api.js';
 import { sourcesHtml } from './loadouts.js';
 import { esc, num, price, compact, debounce, store, loading, empty, pack, unpack, shareLink } from './util.js';
 
@@ -41,7 +41,10 @@ export async function fpsBuilder(view, savedId) {
   // A link made with Share carries the whole kit after "s=".
   const shared = savedId?.startsWith('s=') ? await unpack(savedId.slice(2)).catch(() => ({ bad: true })) : null;
   const existing = shared ? null : savedId ? saved().find((l) => l.id === savedId) : null;
-  const st = { id: existing?.id || null, name: existing?.name || '', picks: { ...(existing?.picks || {}) }, shared: !!shared };
+  const st = { id: existing?.id || null, name: existing?.name || '', picks: { ...(existing?.picks || {}) }, extras: {}, shared: !!shared };
+  const takeExtras = (x) => { for (const e of Object.values(x && typeof x === 'object' ? x : {})) if (e && typeof e === 'object' && e.uuid && e.name && Number(e.n) > 0) st.extras[e.uuid] = { ...e }; };
+  takeExtras(existing?.extras);
+  if (shared && !shared.bad) takeExtras(shared.x);
   if (shared && !shared.bad && shared.p && typeof shared.p === 'object') {
     st.name = String(shared.n || '').slice(0, 40);
     for (const s of SLOTS) {
@@ -50,7 +53,7 @@ export async function fpsBuilder(view, savedId) {
       st.picks[s.id] = { ...c, stats: c.stats && typeof c.stats === 'object' ? c.stats : {}, mounts: Array.isArray(c.mounts) ? c.mounts.filter((m) => m && m.id) : [], att: c.att && typeof c.att === 'object' ? Object.fromEntries(Object.entries(c.att).filter(([, a]) => a && typeof a === 'object' && a.name)) : {} };
     }
   }
-  const badLink = shared && (shared.bad || !shared.p);
+  const badLink = shared && (shared.bad || (!shared.p && !shared.x));
 
   // Give every weapon its magazine. Older saves and bare picks only know the weapon, so look the rest up.
   let fillingMags = false, magsFailed = false;
@@ -78,16 +81,17 @@ export async function fpsBuilder(view, savedId) {
   const pool = (slot) => gearItems(slot.type).then((list) => list.filter((c) => !slot.fits || slot.fits(c)));
 
   const totals = () => {
-    const t = { cost: 0, unpriced: 0, dps: 0, carry: 0, dr: [], filled: 0, rounds: 0 };
+    const t = { cost: 0, unpriced: 0, dps: 0, carry: 0, dr: [], filled: 0, rounds: 0, any: 0 };
     for (const slot of SLOTS) {
       const c = st.picks[slot.id];
       if (!c) continue;
-      t.filled++;
+      t.filled++; t.any++;
       for (const x of withAtt(c, slot.id)) { if (x.price) t.cost += x.price; else t.unpriced++; }
       if (slot.kind === 'weapon') { t.dps = Math.max(t.dps, c.stats.dps || 0); t.rounds += magCount(slot.id, c) * (c.mag?.cap || 0); }
       if (c.stats.carry) t.carry += c.stats.carry;
       if (['helmet', 'torso', 'arms', 'legs'].includes(slot.id)) t.dr.push(c.stats.dr || 0);
     }
+    for (const e of Object.values(st.extras)) { const n = Math.max(0, Math.min(20, Math.round(Number(e?.n)) || 0)); if (!n) continue; t.any++; if (e.price) t.cost += e.price * n; else t.unpriced++; }
     return t;
   };
 
@@ -115,14 +119,28 @@ export async function fpsBuilder(view, savedId) {
     if (view.isConnected) draw();
   };
 
+  const extraRow = (e, n) => `<div class="row slot att${n ? ' changed' : ''}" style="cursor:default;margin-left:0">
+            <div class="main">
+              <div class="title">${esc(e.name)}</div>
+              <div class="meta wrap">${esc(e.kind)}${e.desc ? ' · ' + esc(e.desc) : ''}</div>
+              <div class="meta wrap">${e.price ? `${price(e.price)} each · ${esc(e.terminal)}` : e.blueprint ? 'Not in shops · craft or missions' : 'Not sold in shops'}</div>
+            </div>
+            <div class="side"><div class="magstep"><button data-extra="${esc(e.uuid)}|-1" aria-label="One fewer ${esc(e.name)}" ${n ? '' : 'disabled'}>−</button><b>${n}</b><button data-extra="${esc(e.uuid)}|1" aria-label="One more ${esc(e.name)}" ${n < 20 ? '' : 'disabled'}>+</button></div><div class="small">${n && e.price ? price(e.price * n) : ''}</div></div>
+          </div>`;
+  const extraCount = (e) => Math.max(0, Math.min(20, Math.round(Number(e?.n)) || 0));
+  const extraLines = () => Object.values(st.extras).filter((e) => extraCount(e)).map((e) => ({ ...e, variant: '', name: `${e.name} ×${extraCount(e)}`, price: (e.price || 0) * extraCount(e) }));
+  let cons = null, consErr = '', consOpen = false;
+  consumableItems().then((l) => { cons = l; if (view.isConnected) draw(); }, (e) => { consErr = e.message; if (view.isConnected) draw(); });
+
   const draw = () => {
     fillMags();
     const t = totals();
     const avgDr = t.dr.length ? Math.round(t.dr.reduce((a, b) => a + b, 0) / t.dr.length) : 0;
     const list = savedId ? [] : saved();
     const picked = SLOTS.filter((s) => st.picks[s.id]);
+    const extras = extraLines();
     const byShop = new Map();
-    for (const c of picked.flatMap((s) => withAtt(st.picks[s.id], s.id))) {
+    for (const c of [...picked.flatMap((s) => withAtt(st.picks[s.id], s.id)), ...extras]) {
       const k = c.terminal ? `${c.terminal}|${c.loc}` : '';
       if (!byShop.has(k)) byShop.set(k, []);
       byShop.get(k).push(c);
@@ -147,13 +165,13 @@ export async function fpsBuilder(view, savedId) {
       ${badLink ? '<p class="note bad" style="margin:0 0 8px">That share link could not be read.</p>' : st.shared ? '<p class="note" style="margin:0 0 8px;color:var(--gold)">Shared loadout. Prices are from when it was shared. Tap Save to keep it on this device.</p>' : ''}
       <div class="namebar">
         <input type="text" id="name" maxlength="40" placeholder="Name this loadout" value="${esc(st.name)}">
-        <button class="btn" id="save" ${t.filled ? '' : 'disabled'}>${st.id ? 'Update' : 'Save'}</button>
+        <button class="btn" id="save" ${t.any ? '' : 'disabled'}>${st.id ? 'Update' : 'Save'}</button>
       </div>
       <div class="btn-row" style="margin-top:0">
         <button class="btn" id="max" ${busy ? 'disabled' : ''}>${busy ? 'Loading gear…' : 'Max spec'}</button>
         <button class="btn ghost" id="maxshop" ${busy ? 'disabled' : ''}>Max spec, shops only</button>
-        ${t.filled ? '<button class="btn ghost" id="reset">Clear all</button>' : ''}
-        ${t.filled ? '<button class="btn ghost" id="share">Share</button>' : ''}
+        ${t.any ? '<button class="btn ghost" id="reset">Clear all</button>' : ''}
+        ${t.any ? '<button class="btn ghost" id="share">Share</button>' : ''}
         ${st.id ? '<button class="btn danger" id="delete">Delete</button>' : ''}
       </div>
       ${busy ? `<p class="note" style="margin:0 0 8px">${esc(busy)}</p>` : ''}
@@ -188,14 +206,21 @@ export async function fpsBuilder(view, savedId) {
           </div>`;
         })() : s.kind === 'weapon' && c?.magWait ? '<div class="row slot att" style="cursor:default"><div class="main"><div class="meta">Finding its magazine…</div></div></div>' : ''}`;
       }).join('')}</div>`).join('')}
-      ${picked.length ? `<h2>Shopping list</h2><div class="list">${[...byShop.entries()].map(([k, items]) => `
+      <h2>Grenades and med pens</h2>
+      <div class="list">${consErr ? `<div class="error">${esc(consErr)}</div>` : !cons ? '<div class="row slot att" style="cursor:default;margin-left:0"><div class="main"><div class="meta">Loading grenades and med pens…</div></div></div>' : (() => {
+        const have = Object.values(st.extras).filter((e) => extraCount(e));
+        const rest = cons.filter((e) => !extraCount(st.extras[e.uuid]));
+        return have.map((e) => extraRow(e, extraCount(e))).join('')
+          + `<details id="consmore" ${consOpen || !have.length ? 'open' : ''}><summary class="note" style="cursor:pointer;margin:6px 0">${have.length ? 'Add more' : 'Tap + to add to this loadout'} · ${rest.length} available</summary>${rest.map((e) => extraRow(e, 0)).join('')}</details>`;
+      })()}</div>
+      ${picked.length || extras.length ? `<h2>Shopping list</h2><div class="list">${[...byShop.entries()].map(([k, items]) => `
         <div class="row route">
           <div class="head"><span class="title">${k ? esc(items[0].terminal) : 'Not sold in shops'}</span><span class="gold"><b>${k ? price(items.reduce((n, c) => n + c.price, 0)) : ''}</b></span></div>
           ${k ? `<div class="meta">${esc(items[0].loc)}</div>
           <div class="legs">${items.map((c) => `<div class="leg"><span>${esc(c.variant || c.name)}</span><span>${price(c.price)}</span></div>`).join('')}</div>`
           : items.map((c) => `<div class="src"><div class="title">${esc(c.name)}</div><div data-src="${esc(c.uuid)}" data-bp="${esc(c.blueprint || '')}"><div class="meta">Finding where to get it…</div></div></div>`).join('')}
         </div>`).join('')}</div>` : ''}
-      <p class="note">Prices are for the cheapest colour of each piece on sale. Each gear list downloads the first time you open its slot. Weapons keep their stock optic, barrel and underbarrel until you add your own; max spec leaves attachments to you. Each weapon comes with one loaded magazine; spare magazines start at 4 for a long gun and 2 for a sidearm.</p>`;
+      <p class="note">Prices are for the cheapest colour of each piece on sale. Each gear list downloads the first time you open its slot. Weapons keep their stock optic, barrel and underbarrel until you add your own; max spec leaves attachments to you. Grenades and med pens are yours to add; max spec leaves them alone. Each weapon comes with one loaded magazine; spare magazines start at 4 for a long gun and 2 for a sidearm.</p>`;
 
     view.querySelector('#name').addEventListener('input', (e) => { st.name = e.target.value; });
     view.querySelector('#save').addEventListener('click', () => {
@@ -203,7 +228,7 @@ export async function fpsBuilder(view, savedId) {
       st.id = st.id || Date.now().toString(36);
       st.shared = false;
       st.name = st.name.trim() || 'FPS loadout';
-      const rec = { id: st.id, name: st.name, picks: st.picks, cost: totals().cost, updated: Date.now() };
+      const rec = { id: st.id, name: st.name, picks: st.picks, extras: st.extras, cost: totals().cost, updated: Date.now() };
       const i = all.findIndex((l) => l.id === st.id);
       if (i >= 0) all[i] = rec; else all.unshift(rec);
       store.set('fpsLoadouts', all);
@@ -214,10 +239,10 @@ export async function fpsBuilder(view, savedId) {
     });
     view.querySelector('#max').addEventListener('click', () => maxSpec(false));
     view.querySelector('#maxshop').addEventListener('click', () => maxSpec(true));
-    view.querySelector('#reset')?.addEventListener('click', () => { st.picks = {}; draw(); });
+    view.querySelector('#reset')?.addEventListener('click', () => { st.picks = {}; st.extras = {}; draw(); });
     view.querySelector('#share')?.addEventListener('click', async () => {
       const name = st.name.trim() || 'FPS loadout';
-      const data = await pack({ n: name, p: st.picks });
+      const data = await pack({ n: name, p: st.picks, x: st.extras });
       shareLink(view.querySelector('#share'), name, `${location.origin}${location.pathname}#/loadouts/fps/s=${data}`);
     });
     view.querySelector('#delete')?.addEventListener('click', () => {
@@ -226,6 +251,15 @@ export async function fpsBuilder(view, savedId) {
       location.hash = '#/loadouts/fps';
     });
     view.querySelectorAll('[data-slot]').forEach((b) => b.addEventListener('click', () => pick(SLOTS.find((s) => s.id === b.dataset.slot))));
+    view.querySelector('#consmore')?.addEventListener('toggle', (e) => { consOpen = e.currentTarget.open; });
+    view.querySelectorAll('[data-extra]').forEach((b) => b.addEventListener('click', () => {
+      const [id, d] = b.dataset.extra.split('|');
+      const e = st.extras[id] || (cons || []).find((c) => c.uuid === id);
+      if (!e) return;
+      const n = Math.max(0, Math.min(20, extraCount(st.extras[id]) + Number(d)));
+      if (n) st.extras[id] = { ...e, n }; else delete st.extras[id];
+      const y = scrollY; draw(); scrollTo(0, y);
+    }));
     view.querySelectorAll('[data-mag]').forEach((b) => b.addEventListener('click', () => {
       const [sid, d] = b.dataset.mag.split('|'), c = st.picks[sid];
       if (!c) return;

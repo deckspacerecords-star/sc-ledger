@@ -513,6 +513,35 @@ function mountsOf(it) {
   }));
 }
 
+/** Grenades, med pens and other throwables or injectors carried on a suit. */
+export function consumableItems() {
+  return cached('consumables', async () => {
+    const [g, m] = await Promise.all([
+      getJson(WIKI + 'items?filter%5Btype%5D=WeaponPersonal&filter%5Bsub_type%5D=Grenade&limit=100'),
+      getJson(WIKI + 'items?filter%5Btype%5D=FPS_Consumable&limit=100'),
+    ]);
+    const by = new Map();
+    for (const it of [...(g.data || []), ...(m.data || [])]) {
+      if (!it.name || /PLACEHOLDER/.test(it.name) || it.sub_type === 'Hacking') continue;
+      const c = toCandidate(it);
+      const grenade = it.sub_type === 'Grenade';
+      if (grenade && !c.price && !/grenade/i.test(it.name)) continue; // unsold flare colours and light sticks
+      const dd = Object.fromEntries((it.description_data || []).map((d) => [d.name, d.value]));
+      const text = typeof it.description === 'string' ? it.description : it.description?.en_EN || '';
+      const use = (text.match(/(?:to help |designed to )([^.]+)\./) || [])[1] || '';
+      const desc = grenade
+        ? [it.grenade?.damage && `${Math.round(it.grenade.damage)} ${dd['Damage Type'] || ''} damage`.replace('  ', ' '), dd['Area of Effect'] && `${dd['Area of Effect']} blast`].filter(Boolean).join(' · ') || 'Throwable light'
+        : use ? use[0].toUpperCase() + use.slice(1) : 'Medical consumable';
+      const e = { uuid: c.uuid, name: it.name, kind: grenade ? (/grenade/i.test(it.name) ? 'Grenade' : 'Flare') : it.sub_type === 'OxygenCap' ? 'Oxygen' : 'Med pen', desc: desc.slice(0, 140),
+        price: c.price, terminal: c.terminal, loc: c.loc, blueprint: c.blueprint };
+      const o = by.get(e.name);
+      if (!o || (e.price && (!o.price || e.price < o.price))) by.set(e.name, e);
+    }
+    const order = ['Grenade', 'Med pen', 'Oxygen', 'Flare'];
+    return [...by.values()].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (b.price > 0) - (a.price > 0) || a.name.localeCompare(b.name));
+  });
+}
+
 /** Which magazine a personal weapon takes: the one it ships with, plus the tag any compatible one carries. */
 function magRefOf(it) {
   const p = (it.ports || []).find((x) => x.name === 'magazine_attach');

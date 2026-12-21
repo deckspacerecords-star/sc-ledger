@@ -1,6 +1,6 @@
 import { usedInCard, fill } from './links.js';
 import { star } from './favs.js';
-import { commodityData } from './api.js';
+import { commodityData, vehicleData } from './api.js';
 import { esc, num, price, compact, age, debounce, store, SYSTEMS, chips, empty } from './util.js';
 
 const inSys = (r, sys) => sys === 'All' || r.sys === sys;
@@ -97,31 +97,40 @@ export async function tradeDetail(view, id) {
 
 // ---------- Trade routes ----------
 
+const short = (loc) => String(loc || '').split(' · ').pop();
+
 export async function routes(view) {
-  const { commodities } = await commodityData();
-  const st = store.get('routes', { scu: 96, budget: 500000, sys: 'All', illegal: false });
+  const [{ commodities }, { vehicles }] = await Promise.all([commodityData(), vehicleData()]);
+  const st = { mode: 'Single runs', ship: '', from: '', ...store.get('routes', { scu: 96, budget: 500000, sys: 'All', illegal: false }) };
+  const haulers = vehicles.filter((v) => v.scu > 0 && !v.concept).sort((a, b) => a.name.localeCompare(b.name));
+  if (st.ship && !haulers.some((v) => String(v.id) === String(st.ship))) st.ship = '';
+  // Every place with a trade terminal, grouped by system for the "starting from" list.
+  const places = new Map();
+  for (const c of commodities) for (const r of [...c.buys, ...c.sells]) if (r.loc) places.set(r.loc, r.sys);
+  const placeList = [...places].sort((a, b) => a[0].localeCompare(b[0]));
+  if (st.from && !places.has(st.from)) st.from = '';
 
   view.innerHTML = `
     <h1>Trade routes</h1>
-    <p class="sub">Most profitable buy-low, sell-high runs for your hold and wallet, from current terminal prices.</p>
+    <p class="sub">Most profitable runs for your ship and wallet, from current terminal prices.</p>
     ${tradeNav('Routes')}
     <div class="controls">
+      <label class="field" style="flex-basis:100%">Your ship<select id="ship"><option value="">Custom cargo size</option>${haulers.map((v) => `<option value="${v.id}"${String(v.id) === String(st.ship) ? ' selected' : ''}>${esc(v.name)} · ${num(v.scu)} SCU</option>`).join('')}</select></label>
       <label class="field">Cargo (SCU)<input type="number" id="scu" min="1" inputmode="numeric" value="${Number(st.scu)}"></label>
       <label class="field">Budget (aUEC)<input type="number" id="budget" min="0" step="1000" inputmode="numeric" value="${Number(st.budget)}"></label>
+      <label class="field" style="flex-basis:100%">Starting from<select id="from"><option value="">Anywhere</option>${SYSTEMS.slice(1).map((sys) => `<optgroup label="${sys}">${placeList.filter(([, s2]) => s2 === sys).map(([loc]) => `<option value="${esc(loc)}"${loc === st.from ? ' selected' : ''}>${esc(loc.split(' · ').slice(1).join(' · ') || loc)}</option>`).join('')}</optgroup>`).join('')}</select></label>
     </div>
+    <div id="mode"></div>
     <div id="sys"></div>
     <label class="check"><input type="checkbox" id="illegal" ${st.illegal ? 'checked' : ''}> Include illegal goods</label>
     <div class="list" id="list"></div>
-    <p class="note">Estimates only: quantity is capped by your hold, your budget, and the stock and demand players last reported.</p>`;
+    <p class="note" id="rnote"></p>`;
 
-  const draw = () => {
-    view.querySelector('#sys').innerHTML = chips(SYSTEMS, st.sys, 'data-sys');
-    view.querySelectorAll('[data-sys]').forEach((b) => b.addEventListener('click', () => { st.sys = b.dataset.sys; draw(); }));
-    const cargo = Math.max(1, Number(st.scu) || 1), budget = Math.max(0, Number(st.budget) || 0);
+  /** Every profitable buy-here, sell-there pair for the current settings. */
+  const pairs = (cargo, budget) => {
     const out = [];
     for (const c of commodities) {
       if (c.illegal && !st.illegal) continue;
-      const found = [];
       for (const b of c.buys) {
         if (!inSys(b, st.sys)) continue;
         for (const s of c.sells) {
@@ -131,29 +140,117 @@ export async function routes(view) {
           let qty = Math.min(cargo, Math.floor(budget / b.price_buy));
           if (b.scu_buy > 0) qty = Math.min(qty, b.scu_buy);
           if (s.scu_sell > 0) qty = Math.min(qty, s.scu_sell);
-          if (qty >= 1) found.push({ c, b, s, m, qty, profit: qty * m });
+          if (qty >= 1) out.push({ c, b, s, m, qty, profit: qty * m });
         }
       }
-      found.sort((x, y) => y.profit - x.profit);
-      out.push(...found.slice(0, 2)); // keep the list varied
     }
+    return out;
+  };
+  const leg = (r, n) => `
+        <div class="leg"><span>${n ? `<span class="tag">${n}</span> ` : ''}<span class="tag blue">Buy</span> ${n ? `<a href="#/trade/${r.c.id}">${esc(r.c.name)}</a> at ` : ''}${esc(r.b.terminal_name)} <span class="muted">· ${esc(n ? short(r.b.loc) : r.b.loc)}</span></span><span>${price(r.b.price_buy)}</span></div>
+        <div class="leg"><span>${n ? '<span class="tag" style="visibility:hidden">' + n + '</span> ' : ''}<span class="tag gold">Sell</span> ${esc(r.s.terminal_name)} <span class="muted">· ${esc(n ? short(r.s.loc) : r.s.loc)}</span></span><span>${price(r.s.price_sell)}</span></div>`;
+
+  const single = (all) => {
+    const by = new Map();
+    for (const r of all) {
+      if (st.from && r.b.loc !== st.from) continue;
+      if (!by.has(r.c.id)) by.set(r.c.id, []);
+      by.get(r.c.id).push(r);
+    }
+    const out = [];
+    for (const found of by.values()) { found.sort((x, y) => y.profit - x.profit); out.push(...found.slice(0, st.from ? 3 : 2)); } // keep the list varied
     out.sort((x, y) => y.profit - x.profit);
-    view.querySelector('#list').innerHTML = out.length ? out.slice(0, 40).map((r) => `
+    return out.length ? out.slice(0, 40).map((r) => `
       <div class="row route">
         <div class="head">
           <a class="title" href="#/trade/${r.c.id}">${esc(r.c.name)} ${r.c.illegal ? '<span class="tag warn">Illegal</span>' : ''}</a>
           <span class="good"><b>+${compact(r.profit)}</b><span class="unit">aUEC</span></span>
         </div>
-        <div class="legs">
-          <div class="leg"><span><span class="tag blue">Buy</span> ${esc(r.b.terminal_name)} <span class="muted">· ${esc(r.b.loc)}</span></span><span>${price(r.b.price_buy)}</span></div>
-          <div class="leg"><span><span class="tag gold">Sell</span> ${esc(r.s.terminal_name)} <span class="muted">· ${esc(r.s.loc)}</span></span><span>${price(r.s.price_sell)}</span></div>
-        </div>
+        <div class="legs">${leg(r)}</div>
         <div class="foot">${num(r.qty)} SCU · +${num(r.m)}/SCU · costs ${compact(r.qty * r.b.price_buy)} · ${Math.round((r.m / r.b.price_buy) * 100)}% return · prices ${age(Math.min(r.b.date_modified, r.s.date_modified))} old</div>
-      </div>`).join('') : empty('No profitable routes for these settings.');
+      </div>`).join('') : empty(st.from ? `Nothing profitable to buy at ${short(st.from)} for these settings. Try Loops, or a bigger budget.` : 'No profitable routes for these settings.');
+  };
+
+  const loops = (all) => {
+    // Best single cargo between each pair of places; terminals in one place count as one stop.
+    const edge = new Map(); // from -> Map(to -> best pair)
+    for (const r of all) {
+      const a = r.b.loc, b = r.s.loc;
+      if (!a || !b || a === b) continue;
+      if (!edge.has(a)) edge.set(a, new Map());
+      const cur = edge.get(a).get(b);
+      if (!cur || r.profit > cur.profit) edge.get(a).set(b, r);
+    }
+    const found = new Map();
+    const add = (stops) => {
+      // Same loop from a different starting stop is one loop: rotate to the chosen start, else the first name.
+      const names = stops.map((r) => r.b.loc);
+      const at = st.from ? names.indexOf(st.from) : names.indexOf([...names].sort()[0]);
+      if (st.from && at < 0) return;
+      const rot = [...stops.slice(at), ...stops.slice(0, at)];
+      const key = rot.map((r) => r.b.loc).join('>');
+      if (!found.has(key)) found.set(key, { legs: rot, profit: rot.reduce((n, r) => n + r.profit, 0) });
+    };
+    for (const [a, outs] of edge) {
+      for (const [b, ab] of outs) {
+        const back = edge.get(b);
+        if (!back) continue;
+        if (back.has(a) && a < b) add([ab, back.get(a)]);
+        for (const [c, bc] of back) {
+          if (c === a) continue;
+          const ca = edge.get(c)?.get(a);
+          if (ca) add([ab, bc, ca]);
+        }
+      }
+    }
+    // Rank by profit per stop so a long loop has to earn its extra leg, and keep the list varied.
+    const ranked = [...found.values()].sort((x, y) => y.profit / y.legs.length - x.profit / x.legs.length);
+    const seen = new Map(), out = [];
+    for (const l of ranked) {
+      const top = l.legs.reduce((m, r) => (r.profit > m.profit ? r : m));
+      const k = top.b.loc + '>' + top.s.loc + '>' + top.c.id;
+      if ((seen.get(k) || 0) >= 2) continue;
+      seen.set(k, (seen.get(k) || 0) + 1);
+      out.push(l);
+      if (out.length >= 25) break;
+    }
+    return out.length ? out.map((l) => `
+      <div class="row route">
+        <div class="head">
+          <span class="title" style="white-space:normal">${esc([...l.legs.map((r) => short(r.b.loc)), short(l.legs[0].b.loc)].join(' → '))}</span>
+          <span class="good"><b>+${compact(l.profit)}</b><span class="unit">aUEC</span></span>
+        </div>
+        <div class="legs">${l.legs.map((r, i) => leg(r, i + 1)).join('')}</div>
+        <div class="foot">${l.legs.length} stops · ${l.legs.map((r) => `${num(r.qty)} SCU +${compact(r.profit)}`).join(' · ')} · prices up to ${age(Math.min(...l.legs.flatMap((r) => [r.b.date_modified, r.s.date_modified])))} old</div>
+      </div>`).join('') : empty(st.from ? `No loop that pays on every leg passes through ${short(st.from)}. Try Single runs or All systems.` : 'No loop pays on every leg for these settings.');
+  };
+
+  const draw = () => {
+    view.querySelector('#mode').innerHTML = chips(['Single runs', 'Loops'], st.mode, 'data-mode');
+    view.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { st.mode = b.dataset.mode; draw(); }));
+    view.querySelector('#sys').innerHTML = chips(SYSTEMS, st.sys, 'data-sys');
+    view.querySelectorAll('[data-sys]').forEach((b) => b.addEventListener('click', () => { st.sys = b.dataset.sys; draw(); }));
+    const cargo = Math.max(1, Number(st.scu) || 1), budget = Math.max(0, Number(st.budget) || 0);
+    const all = pairs(cargo, budget);
+    view.querySelector('#list').innerHTML = st.mode === 'Loops' ? loops(all) : single(all);
+    view.querySelector('#rnote').textContent = st.mode === 'Loops'
+      ? 'Loops carry a paying cargo on every leg and end where they began. Each leg assumes the same starting budget. The price data has no distances, so loops are ranked by profit per stop, not by flying time.'
+      : 'Estimates only: quantity is capped by your hold, your budget, and the stock and demand players last reported.';
     store.set('routes', st);
   };
-  view.querySelector('#scu').addEventListener('input', debounce((e) => { st.scu = e.target.value; draw(); }, 250));
+  view.querySelector('#ship').addEventListener('change', (e) => {
+    st.ship = e.target.value;
+    const v = haulers.find((x) => String(x.id) === st.ship);
+    if (v) { st.scu = v.scu; view.querySelector('#scu').value = v.scu; }
+    draw();
+  });
+  view.querySelector('#scu').addEventListener('input', debounce((e) => { st.scu = e.target.value; st.ship = ''; view.querySelector('#ship').value = ''; draw(); }, 250));
   view.querySelector('#budget').addEventListener('input', debounce((e) => { st.budget = e.target.value; draw(); }, 250));
+  view.querySelector('#from').addEventListener('change', (e) => {
+    st.from = e.target.value;
+    if (st.from && st.sys !== 'All' && places.get(st.from) !== st.sys) st.sys = 'All';
+    draw();
+  });
   view.querySelector('#illegal').addEventListener('change', (e) => { st.illegal = e.target.checked; draw(); });
   draw();
 }

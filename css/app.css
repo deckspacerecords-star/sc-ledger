@@ -200,3 +200,5 @@ a.row:active, button.row:active { background: var(--panel-2); }
 /* cross-links */
 .swap { color: var(--accent); font-weight: 600; }
 .leg .swap { margin-top: 0; font-size: 13px; }
+.route .leg a { color: var(--text); font-weight: 600; }
+label.field select { width: 100%; }

@@ -708,8 +708,8 @@ export function decorData() {
       const o = by.get(name);
       if (o) { if (!o.price || s.price < o.price) Object.assign(o, s); else o.uexId = s.uexId; } else by.set(name, { id: 'u' + s.uexId, name, kind: decorKind({ name }, '', true), animal: '', photo: '', desc: '', event: '', loot: false, ...s });
     }
-    const items = [...by.values()].map((e) => ({ ...e, how: e.animal ? 'Hunting' : e.price ? 'Shops' : e.loot ? 'Loot' : e.event ? 'Events' : '' }))
-      .filter((e) => e.how) // nothing recorded in game: pledge-store and subscriber flair is left out
+    const items = [...by.values()].map((e) => ({ ...e, how: e.animal ? 'Hunting' : e.price ? 'Shops' : e.loot ? 'Loot' : '' }))
+      .filter((e) => e.how) // pledge-store, subscriber and event-only flair is left out
       .sort((a, b) => a.name.localeCompare(b.name));
     return { items, byId: new Map(items.map((e) => [e.id, e])) };
   });

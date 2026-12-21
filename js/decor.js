@@ -3,11 +3,10 @@ import { decorData, commodityData } from './api.js';
 import { esc, price, compact, debounce, store, chips, loading, empty } from './util.js';
 
 const KINDS = ['All', 'Plushies', 'Plants', 'Wall art', 'Models and figures', 'Furniture', 'Cockpit flair', 'Trophies and keepsakes', 'Hunting trophies'];
-const HOWS = ['Any source', 'Shops', 'Hunting', 'Loot', 'Events'];
+const HOWS = ['Any source', 'Shops', 'Hunting', 'Loot'];
 const HOW_TEXT = {
   Hunting: (e) => `Hunt or harvest: ${e.animal}`,
   Loot: () => 'Found as loot',
-  Events: (e) => `In-game event: ${e.event}`,
 };
 const img = (src) => (src ? `<img class="thumb" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<div class="thumb"></div>');
 
@@ -26,7 +25,7 @@ export async function decorPage(view, nav) {
     <div id="hows"></div>
     <div id="summary"></div>
     <div class="list" id="list">${loading('Loading decor…')}</div>
-    <p class="note">Only decor you can get in game is listed: sold in a shop, hunted, found as loot, or handed out during an in-game event. Pledge-store and subscriber flair is left out. The game data does not say where each animal lives; a trophy's name gives the habitat (cave, tundra, savannah, irradiated).</p>`;
+    <p class="note">Only decor you can get in game is listed: sold in a shop, hunted or found as loot. Pledge-store, subscriber and event-only flair is left out. The game data does not say where each animal lives; a trophy's name gives the habitat (cave, tundra, savannah, irradiated).</p>`;
 
   let data, sell = new Map();
   try { data = await decorData(); } catch (e) { view.querySelector('#list').innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }

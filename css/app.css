@@ -182,3 +182,15 @@ a.row:active, button.row:active { background: var(--panel-2); }
 .briefing { white-space: pre-wrap; color: var(--muted); font-size: 13.5px; line-height: 1.5; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
 .count { color: var(--muted); font-size: 12px; margin: 0 2px 6px; }
 .tabs a { font-size: 10.5px; }
+
+/* ship comparison */
+.cmp-wrap { overflow-x: auto; margin: 8px -4px; }
+.cmp { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.cmp th, .cmp td { padding: 7px 6px; text-align: right; border-bottom: 1px solid var(--line); vertical-align: top; }
+.cmp tbody th { text-align: left; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.cmp thead th { font-size: 13px; vertical-align: bottom; position: sticky; top: 0; background: var(--bg); }
+.cmp thead a { color: var(--text); font-weight: 700; display: block; }
+.cmp .x { border: 0; background: none; color: var(--muted); font-size: 12px; padding: 4px 0 0; cursor: pointer; }
+.cmp tr.grp th { color: var(--accent); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; padding-top: 14px; border-bottom-color: var(--accent); }
+.cmp td.best { color: var(--good); font-weight: 700; }
+.btn[disabled] { opacity: .4; }

@@ -16,6 +16,7 @@ export async function shipList(view) {
   view.innerHTML = `
     <h1>Ships & vehicles</h1>
     <p class="sub">${vehicles.length} ships and vehicles · ${forSale} sold in-game for aUEC right now.</p>
+    <div class="chips"><a class="chip on" href="#/ships">All ships</a><a class="chip" href="#/ships/compare">Compare</a></div>
     <div class="controls">
       <input type="search" id="q" placeholder="Search ships or manufacturers" value="${esc(st.q)}" autocomplete="off">
       <select id="sort" aria-label="Sort"><option value="name">Sort: name</option><option value="cheap">Sort: price, low first</option><option value="dear">Sort: price, high first</option><option value="scu">Sort: cargo</option></select>
@@ -80,15 +81,20 @@ export async function shipDetail(view, id) {
     </div>
     <div class="btn-row">
       ${v.concept || v.addon ? '' : `<a class="btn" href="#/loadouts/${v.id}">Build a loadout</a>`}
+      <button class="btn ghost" id="cmpadd">Compare</button>
       ${/^https:\/\/robertsspaceindustries\.com\//.test(v.store) ? `<a class="btn ghost" href="${esc(v.store)}" target="_blank" rel="noopener noreferrer">Pledge store page</a>` : ''}
     </div>
     <h2>Where to buy</h2><div class="list">${shopRows(v.buys, 'price_buy', 'No in-game shop sells this right now.')}</div>
     <h2>Where to rent (per day)</h2><div class="list">${shopRows(v.rents, 'price_rent', 'No rental desk offers this right now.')}</div>`;
+  view.querySelector('#cmpadd').addEventListener('click', () => {
+    const ids = [...new Set([...store.get('compare', []).map(Number), v.id])].slice(-3);
+    location.hash = '#/ships/compare/' + ids.join(',');
+  });
 }
 
 // ---------- Items ----------
 
-const itemsNav = (on) => `<div class="chips">${[['Shop prices', '#/items'], ['Hidden loot sites', '#/items/loot']]
+const itemsNav = (on) => `<div class="chips">${[['Shop prices', '#/items'], ['Hidden loot sites', '#/items/loot'], ['Crafting', '#/items/craft']]
   .map(([t, h]) => `<a class="chip${t === on ? ' on' : ''}" href="${h}">${t}</a>`).join('')}</div>`;
 
 /** Places that stay off the starmap until a mission or a close fly-by reveals them. */

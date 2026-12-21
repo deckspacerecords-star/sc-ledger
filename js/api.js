@@ -293,6 +293,49 @@ const SITE_MISSIONS = [
 ];
 const QV_SUB = { Breaker: /Breaker|Rockcracker/, Logistics: /Logistics/, Extraction: /Extraction/ };
 
+/** Every crafting blueprint, with its recipe (17 requests). */
+export function blueprintData() {
+  return cached('blueprintData', async () => {
+    const q = 'blueprints?limit=100&page=';
+    const first = await getJson(WIKI + q + 1);
+    const pages = Math.min(first.meta?.last_page || 1, 30);
+    const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => getJson(WIKI + q + (i + 2))));
+    const blueprints = [first, ...rest].flatMap((b) => b.data || []).filter((b) => b.output_name && !/PLACEHOLDER/.test(b.output_name)).map((b) => ({
+      id: b.uuid, name: b.output_name, type: (b.output?.type_label || 'Other').replace(/\s*\(Armor\)/, ''), seconds: b.craft_time_seconds || 0, time: b.craft_time_label || '',
+      byDefault: !!b.is_available_by_default, missions: b.unlocking_missions_count || 0,
+      ingredients: (b.ingredients || []).map((i) => ({ name: i.name, scu: i.quantity_scu || 0, count: i.quantity || 0 })),
+    })).sort((a, b) => a.name.localeCompare(b.name));
+    return { blueprints, types: [...new Set(blueprints.map((b) => b.type))].sort() };
+  });
+}
+
+/** One blueprint in full: recipe, unlocking missions, and what the finished item costs in shops. */
+export function blueprintDetail(id) {
+  return cached('blueprint:' + id, async () => {
+    let d;
+    try { d = (await getJson(WIKI + 'blueprints/' + encodeURIComponent(id))).data; } catch { return null; }
+    if (!d) return null;
+    // Which part of the item each material goes into, and the stat its quality raises.
+    const parts = new Map();
+    for (const g of d.requirement_groups || []) for (const c of g.children || []) parts.set(c.name, { part: g.name || '', boosts: (g.modifiers || []).map((m) => m.label).filter(Boolean).join(', ') });
+    let shop = null;
+    if (d.output_item_uuid) {
+      try {
+        const it = (await getJson(WIKI + 'items/' + encodeURIComponent(d.output_item_uuid))).data;
+        const best = (it?.uex_prices?.purchase || []).filter((p) => p.price_buy > 0).sort((a, b) => a.price_buy - b.price_buy)[0];
+        if (best) shop = { price: best.price_buy, terminal: best.terminal_name || '' };
+      } catch { /* price is optional */ }
+    }
+    return {
+      name: d.output_name, type: d.output?.type_label || '', grade: d.output?.grade || '', seconds: d.craft_time_seconds || 0, time: d.craft_time_label || '',
+      byDefault: !!d.is_available_by_default, shop,
+      ingredients: (d.ingredients || []).map((i) => ({ name: i.name, scu: i.quantity_scu || 0, count: i.quantity || 0, ...(parts.get(i.name) || {}) })),
+      returns: (d.dismantle_returns || []).map((r) => `${Math.round((r.quantity_scu || 0) * 100) / 100} SCU ${r.name}`),
+      groups: (d.unlocking_missions_grouped || []).map((g) => ({ label: g.label || '', chance: g.chance, missions: (g.missions || []).map((m) => ({ title: cleanTitle(m.title), id: String(m.web_url || '').split('/').pop(), scope: m.reward_scope || '' })) })).filter((g) => g.missions.length),
+    };
+  });
+}
+
 /** Every contract record in the game files (about 1,800, 19 requests). */
 function rawMissions() {
   return cached('rawMissions', async () => {

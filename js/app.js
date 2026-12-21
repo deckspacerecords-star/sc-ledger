@@ -8,6 +8,8 @@ import { mining } from './mining.js';
 import { fpsBuilder } from './fps.js';
 import { home, favs } from './favs.js';
 import { missionList, missionPage } from './missions.js';
+import { craftList, craftPlan } from './craft.js';
+import { shipCompare } from './compare.js';
 
 const view = document.getElementById('view');
 const statusText = document.getElementById('status-text');
@@ -21,8 +23,8 @@ const ROUTES = {
   trade: (v, id) => (id ? tradeDetail(v, id) : tradeList(v)),
   routes: (v) => routes(v),
   mining: (v, id, sub) => mining(v, id, sub),
-  ships: (v, id) => (id ? shipDetail(v, id) : shipList(v)),
-  items: (v, id, sub) => (id === 'loot' ? lootSites(v, sub) : id ? itemDetail(v, id) : itemList(v)),
+  ships: (v, id, sub) => (id === 'compare' ? shipCompare(v, sub) : id ? shipDetail(v, id) : shipList(v)),
+  items: (v, id, sub) => (id === 'loot' ? lootSites(v, sub) : id === 'craft' ? (sub ? craftPlan(v, sub) : craftList(v)) : id ? itemDetail(v, id) : itemList(v)),
   loadouts: (v, id, sub) => (id === 'fps' ? fpsBuilder(v, sub) : id ? loadoutBuilder(v, id, sub) : loadoutHome(v)),
 };
 
@@ -39,7 +41,7 @@ async function render() {
   document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (tab === 'routes' ? 'trade' : ROUTES[tab] ? tab : 'trade')));
   const mine = ++token;
   delete view.dataset.builder;
-  view.innerHTML = loading(tab === 'items' ? (id === 'loot' ? 'Loading map locations…' : 'Loading item prices (large download)…') : tab === 'missions' ? 'Loading missions…' : undefined);
+  view.innerHTML = loading(tab === 'items' ? (id === 'loot' ? 'Loading map locations…' : id === 'craft' ? 'Loading blueprints…' : 'Loading item prices (large download)…') : tab === 'missions' ? 'Loading missions…' : undefined);
   scrollTo(0, 0);
   // Views render into a detached node so a slow load can't overwrite a newer page.
   const stage = document.createElement('main');

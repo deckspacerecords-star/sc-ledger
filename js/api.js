@@ -127,7 +127,54 @@ export function itemData() {
   });
 }
 
-export const gameVersion = () => uex('game_versions').then((v) => v?.live || '').catch(() => '');
+/** Raw ore sale prices, refinery yield bonuses per ore, and refining methods. */
+export function miningData() {
+  return cached('miningData', async () => {
+    const [list, rawRows, yieldRows, methods, terms, trade] = await Promise.all([
+      uex('commodities'), uex('commodities_raw_prices_all', true), uex('refineries_yields', true), uex('refineries_methods'), terminals(), commodityData(),
+    ]);
+    const byId = new Map(list.map((c) => [c.id, c]));
+    const refinedByName = new Map(trade.commodities.map((c) => [c.name.toLowerCase(), c]));
+    const base = (n) => n.replace(/\s*\((raw|ore)\)\s*$/i, '');
+    const ores = new Map();
+    const ore = (id) => {
+      const c = byId.get(id);
+      if (!c || !c.is_raw) return null;
+      if (!ores.has(id)) {
+        const refined = trade.byId.get(c.id_parent) || refinedByName.get(base(c.name).toLowerCase()) || null;
+        ores.set(id, { id, name: base(c.name), rawName: c.name, kind: c.kind || '', refined, rawSells: [], yields: [], bestRaw: 0, bestYield: null });
+      }
+      return ores.get(id);
+    };
+    for (const r of withLoc(rawRows, terms)) {
+      const o = r.price_sell > 0 && ore(r.id_commodity);
+      if (o) { o.rawSells.push(r); o.bestRaw = Math.max(o.bestRaw, r.price_sell); }
+    }
+    const refineries = new Map();
+    for (const r of withLoc(yieldRows, terms)) {
+      const o = ore(r.id_commodity);
+      if (!o) continue;
+      const name = r.terminal_name.replace(/^Refinement (Processing|Center) - /, '');
+      const y = { oreId: o.id, ore: o.name, terminalId: r.id_terminal, refinery: name, loc: r.loc, sys: r.sys, value: r.value, date_modified: r.date_modified };
+      o.yields.push(y);
+      if (!refineries.has(r.id_terminal)) refineries.set(r.id_terminal, { id: r.id_terminal, name, loc: r.loc, sys: r.sys, yields: [] });
+      refineries.get(r.id_terminal).yields.push(y);
+    }
+    for (const o of ores.values()) {
+      o.rawSells.sort((a, b) => b.price_sell - a.price_sell);
+      o.yields.sort((a, b) => b.value - a.value);
+      o.bestYield = o.yields[0] || null;
+    }
+    for (const r of refineries.values()) r.yields.sort((a, b) => b.value - a.value);
+    return {
+      ores: [...ores.values()].sort((a, b) => a.name.localeCompare(b.name)), oreById: ores,
+      refineries: [...refineries.values()].sort((a, b) => a.name.localeCompare(b.name)), refineryById: refineries,
+      methods: [...methods].sort((a, b) => a.name.localeCompare(b.name)),
+    };
+  });
+}
+
+export const gameVersion =() => uex('game_versions').then((v) => v?.live || '').catch(() => '');
 
 // ---------- Star Citizen Wiki (loadouts) ----------
 

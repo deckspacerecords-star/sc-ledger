@@ -45,7 +45,7 @@ main { max-width: 760px; margin: 0 auto; padding: 14px 14px calc(var(--tab-h) + 
   background: rgba(12, 18, 29, .96); backdrop-filter: blur(12px);
   border-top: 1px solid var(--line);
 }
-.tabs a { flex: 1; max-width: 150px; height: var(--tab-h); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; color: var(--muted); }
+.tabs a { flex: 1; min-width: 0; max-width: 150px; height: var(--tab-h); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; color: var(--muted); }
 .tabs svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tabs a.on { color: var(--accent); }
 
@@ -75,6 +75,7 @@ label.check { display: flex; align-items: center; gap: 8px; color: var(--muted);
   display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
   padding: 11px 13px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer;
 }
+a.chip { text-decoration: none; }
 a.row:active, button.row:active { background: var(--panel-2); }
 .row.static { cursor: default; }
 .row .main { flex: 1; min-width: 0; }

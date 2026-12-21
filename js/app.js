@@ -4,6 +4,7 @@ import { esc, loading } from './util.js';
 import { tradeList, tradeDetail, routes } from './trade.js';
 import { shipList, shipDetail, itemList, itemDetail } from './catalog.js';
 import { loadoutHome, loadoutBuilder } from './loadouts.js';
+import { mining } from './mining.js';
 
 const view = document.getElementById('view');
 const statusText = document.getElementById('status-text');
@@ -14,6 +15,7 @@ let token = 0;
 const ROUTES = {
   trade: (v, id) => (id ? tradeDetail(v, id) : tradeList(v)),
   routes: (v) => routes(v),
+  mining: (v, id, sub) => mining(v, id, sub),
   ships: (v, id) => (id ? shipDetail(v, id) : shipList(v)),
   items: (v, id) => (id ? itemDetail(v, id) : itemList(v)),
   loadouts: (v, id, sub) => (id ? loadoutBuilder(v, id, sub) : loadoutHome(v)),
